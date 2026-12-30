@@ -368,7 +368,8 @@ class Studio(StudioTools):
         def connect():
             if self.gsi_bridge:messagebox.showinfo("GSI","Уже запущено. Сначала отключитесь.",parent=win);return
             try:
-                n=int(port.get());assert 1<=n<=65535
+                n=int(port.get())
+                if not 1<=n<=65535:raise ValueError("Порт")
                 token=gsi.local_token(storage.ROOT);self.gsi_bridge=gsi_obs.Bridge(storage.ROOT,token,password.get(),n);password.set("")
             except (OSError,ValueError,AssertionError) as e:messagebox.showerror("GSI","Не удалось запустить локальный сервер. Проверьте порт и свободен ли порт GSI 53041.",parent=win)
         def disconnect():

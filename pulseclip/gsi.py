@@ -29,6 +29,7 @@ class Snapshot:
     assists: int
     hp: int|None
     alive: bool|None
+    hero: int|None=None
 
 def number(x,minimum,maximum):
     if type(x) not in (int,float) or not math.isfinite(x) or not minimum<=x<=maximum:
@@ -47,7 +48,8 @@ def parse(payload,at):
         clock=number(m['clock_time'],-900,86400)
         hp=h.get('health_percent');hp=hp if type(hp) is int and 0<=hp<=100 else None
         alive=h.get('alive');alive=alive if type(alive) is bool else None
-        return Snapshot(float(at),match,state,clock,*kda,hp,alive)
+        hero=h.get("id");hero=hero if type(hero) is int and hero>0 else None
+        return Snapshot(float(at),match,state,clock,*kda,hp,alive,hero)
     except (AttributeError,KeyError,TypeError,ValueError,OverflowError):return None
 
 def config(token,port=PORT):
@@ -127,13 +129,14 @@ def summarize(samples,anchors,invalid=False):
         a,b=anchors[i],anchors[i+1]
         if b[0]-a[0]>3:return None
         return a[1]+(b[1]-a[1])*(t-a[0])/(b[0]-a[0])
-    previous=None;broken=False;start=False;end=False;match=None
+    previous=None;broken=False;start=False;end=False;match=None;hp_rows=[]
     for s in sorted(samples,key=lambda x:x.at):
         vt=video_time(s.at)
         if vt is None:continue
         result['observations']+=1
         if match is None:match=s.match;start=s.clock<=0 and s.kills==0 and s.deaths==0 and s.assists==0 and s.state in (PRE,PLAY)
         if match!=s.match:broken=True;previous=None;continue
+        if s.state==PLAY:hp_rows.append((vt,s))
         if previous:
             old,old_v=previous
             delta=s.kills-old.kills
@@ -146,7 +149,49 @@ def summarize(samples,anchors,invalid=False):
     result['complete']=bool(match and start and end and not broken and result['observations']>=3)
     result['reason']='Полный матч GSI, часы OBS' if result['complete'] else 'Журнал частичный: возможны пропуски; для полного поиска нужен OCR'
     result['duration']=anchors[-1][1]
+    usable=sum(s.hp is not None and s.alive is not None and s.hero is not None for _,s in hp_rows)
+    result['hp_coverage']=usable/max(1,len(hp_rows));result['hp_events']=health_events(hp_rows)
     return result
+
+def health_events(rows):
+    """Low HP -> sustained restoration, with no observed death or hero switch.
+    Only an editorial candidate: fountain, healing items, etc. can be ordinary.
+    """
+    out=[];previous=None;high_at=None;low_at=None;low_count=0;recover_at=None;recover_count=0;min_hp=100;cooldown=-1
+    for t,s in rows:
+        valid=s.hp is not None and s.alive is True and s.hero is not None
+        continuity=previous is not None and 0<t-previous[0]<=2.5 and s.match==previous[1].match and s.hero==previous[1].hero and s.deaths==previous[1].deaths
+        if not valid or not continuity:
+            high_at=low_at=recover_at=None;low_count=recover_count=0;min_hp=100
+        previous=(t,s)
+        if not valid:continue
+        if low_at is not None and t-low_at>32:
+            low_at=recover_at=None;low_count=recover_count=0;min_hp=100
+        if low_at is None:
+            if s.hp>=50:high_at=t
+            elif s.hp<=15 and t>=cooldown and high_at is not None and 0<t-high_at<=18:
+                low_at=t;low_count=1;min_hp=s.hp
+            continue
+        min_hp=min(min_hp,s.hp)
+        if s.hp<=20:
+            low_count+=1;recover_at=None;recover_count=0
+        elif s.hp>=50 and low_count>=2:
+            if recover_at is None:recover_at=t
+            recover_count+=1
+            if recover_count>=2 and t-recover_at>=.2:
+                out.append({'low_at':round(low_at,3),'recovered_at':round(recover_at,3),'min_hp':min_hp});cooldown=t+25
+                high_at=t;low_at=recover_at=None;low_count=recover_count=0;min_hp=100
+        else:recover_at=None;recover_count=0
+    return out
+
+def health_clips(journal,duration):
+    from .core import Clip
+    out=[]
+    for r in journal.get('hp_events',[]):
+        a,b=r['low_at'],r['recovered_at']
+        if 0<=a<b<duration:
+            out.append(Clip(max(0,a-15),min(duration,b+12),80,[f"GSI: здоровье снизилось до {r['min_hp']}% и восстановилось до ≥50%","Не было изменения счётчика смертей на непрерывных наблюдениях; причина восстановления неизвестна"],category="Кандидат • низкое HP (GSI)",anchor=a,score_details={'hp_recovery':True,'low_at':a,'recovered_at':b,'gsi_hp':True}))
+    return out
 
 def journal_path(root,identity):
     key=hashlib.sha256(json.dumps(identity,ensure_ascii=False).encode()).hexdigest()
@@ -175,5 +220,13 @@ def load(root,identity,duration):
             t=number(r['time'],0,duration);n=r['count'];u=number(r['uncertainty'],0,MAX_GAP+1)
             if type(n) is not int or not 1<=n<=5:return None
             events.append(Kill(t,n,'Dota GSI + OBS',u))
-        return {'events':events,'complete':d.get('complete') is True,'reason':str(d.get('reason',''))[:300]}
+        hp=[];coverage=number(d.get('hp_coverage',0),0,1)
+        raw=d.get('hp_events',[])
+        if not isinstance(raw,list) or len(raw)>5000:return None
+        for r in raw:
+            a=number(r['low_at'],0,duration);b=number(r['recovered_at'],0,duration);low=r['min_hp']
+            if not 0<b-a<=32 or type(low) is not int or not 0<=low<=15:return None
+            hp.append({'low_at':a,'recovered_at':b,'min_hp':low})
+        return {'events':events,'complete':d.get('complete') is True,'reason':str(d.get('reason',''))[:300],'hp_coverage':coverage,'hp_events':hp}
+
     except (OSError,ValueError,KeyError,TypeError,AttributeError,OverflowError):return None

@@ -7,7 +7,7 @@ from pulseclip import gsi, gsi_obs, core, storage, studio_worker, studio_prefs
 from pulseclip.cache import fingerprint
 
 def payload(k=0,d=0,a=0,clock=0,state=gsi.PLAY,match='123456789'):
-    return {'auth':{'token':'a'*64},'player':{'activity':'playing','team_name':'radiant','kills':k,'deaths':d,'assists':a},'map':{'clock_time':clock,'game_state':state,'matchid':match},'hero':{'health_percent':15,'alive':True}}
+    return {'auth':{'token':'a'*64},'player':{'activity':'playing','team_name':'radiant','kills':k,'deaths':d,'assists':a},'map':{'clock_time':clock,'game_state':state,'matchid':match},'hero':{'id':74,'health_percent':15,'alive':True}}
 def snapshots():
     return [gsi.parse(payload(k=int(i>=3)+int(i>=6),d=int(i>=5),clock=i-1,state=gsi.PRE if i==0 else gsi.POST if i==9 else gsi.PLAY),100+i+.2) for i in range(10)]
 def anchors():return [(100+i,float(i+20)) for i in range(12)]
@@ -36,6 +36,15 @@ class GsiTests(unittest.TestCase):
         ss=snapshots();ss[5]=gsi.parse(payload(1,clock=4,match='333'),105.2)
         self.assertFalse(gsi.summarize(ss,anchors())['complete'])
         self.assertFalse(gsi.summarize([ss[0],ss[-1]],anchors())['complete'])
+    def test_hp_recovery_not_respawn(self):
+        from dataclasses import replace
+        row=gsi.parse(payload(),100)
+        rows=[(float(i),replace(row,at=100+i,hp=h)) for i,h in enumerate([80,12,10,25,55,61])]
+        hits=gsi.health_events(rows);self.assertEqual(hits,[{'low_at':1.0,'recovered_at':4.0,'min_hp':10}]);self.assertEqual(len(gsi.health_clips({'hp_events':hits},25)),1)
+        self.assertEqual(gsi.health_events([(t,replace(s,deaths=int(t>=3))) for t,s in rows]),[])
+        self.assertEqual(gsi.health_events([(t,replace(s,alive=t!=3)) for t,s in rows]),[])
+        self.assertEqual(gsi.health_events([(t,replace(s,hero=3 if t>=3 else 74)) for t,s in rows]),[])
+        self.assertEqual(gsi.health_events([(t+(5 if t>=3 else 0),s) for t,s in rows]),[])
     def test_http_token_and_limits(self):
         received=[];server=gsi.Receiver('a'*64,received.append,0);server.start()
         url=f'http://127.0.0.1:{server.port}/gsi'

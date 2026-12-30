@@ -280,11 +280,13 @@ def execute(job,stop,progress,log):
             else:clips=guesses;source="Активность движения/звука (не личные убийства)" if prefs["game_profile"]=="generic" else "Эвристика движения/звука/HUD (не личные убийства)"
         if mode=="smart":
             try:
-                hp=health_hud.scan(m,stop,lambda p:progress(.81+.18*p,"Экспериментальный анализ полосы HP"),log,cache)
+                if used_gsi and journal.get("hp_coverage",0)>=.8:
+                    hp=gsi.health_clips(journal,m.duration);progress(.99,"Кандидаты низкого HP из GSI");log(f"GSI HP: {len(hp)} кандидатов; без сканирования HUD")
+                else:hp=health_hud.scan(m,stop,lambda p:progress(.81+.18*p,"Экспериментальный анализ полосы HP"),log,cache)
                 for c in sorted(personalize(hp),key=lambda c:-c.score)[:max(3,prefs["extra_limit"])]:
                     covered=next((x for x in clips if x.start<=c.score_details["low_at"] and x.end>=c.score_details["recovered_at"]),None)
                     if covered:
-                        covered.reasons.append("В этом клипе также возможное восстановление низкого HP")
+                        covered.reasons.append("В этом клипе также возможное восстановление низкого HP"+(" по GSI" if c.score_details.get("gsi_hp") else ""))
                         covered.score_details["has_hp_candidate"]=True
                     else:clips.append(c)
                 clips.sort(key=lambda c:(c.start,c.end))

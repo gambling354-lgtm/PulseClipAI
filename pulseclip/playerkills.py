@@ -97,7 +97,7 @@ def build_clips(events,duration,*,before=22.,after=18.,merge_gap=24.,max_span=10
         uncertainty=max(e.uncertainty for e in group)
         reasons=[f"Убийств игрока по источнику: {count}",provenance,
                  "Время: "+", ".join(f"{e.time:.1f} с" for e in group)]
-        if uncertainty:reasons.append(f"OCR: приблизительное время, до {uncertainty:.1f} с неопределённости; проверьте кадр")
+        if uncertainty:reasons.append(f"{provenance}: приблизительное время, до {uncertainty:.1f} с неопределённости; проверьте кадр")
         out.append(core.Clip(a,b,min(100,82+count*4),reasons,category="Убийства игрока",anchor=group[0].time,
                          score_details={"player_kills":count,"source":provenance,"times":[e.time for e in group],"event_counts":[e.count for e in group],"uncertainty":uncertainty}))
     return out
