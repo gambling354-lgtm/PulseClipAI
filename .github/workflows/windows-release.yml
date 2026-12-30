@@ -1,0 +1,111 @@
+name: PulseClip Windows x64
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+    paths:
+      - ".github/workflows/windows-release.yml"
+      - "pulseclip/__init__.py"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish validated release to GitHub Releases (public repositories expose the assets)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: pulseclip-release
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install build dependencies
+        run: python -m pip install "pyinstaller>=6.15,<7" "numpy>=1.26,<3" "faster-whisper>=1.1,<2"
+      - name: Install test dependencies
+        shell: pwsh
+        run: |
+          choco install ffmpeg tesseract -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Media dependencies failed' }
+          $env:Path += ";C:\Program Files\Tesseract-OCR;C:\ProgramData\chocolatey\bin"
+          "C:\Program Files\Tesseract-OCR" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          ffmpeg -version
+          tesseract --list-langs
+      - name: Test release, updater, media and editing
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -p "test_v35.py" -v
+          if ($LASTEXITCODE -ne 0) { throw 'Release tests failed' }
+          python -m unittest discover -s tests -p "test_v34.py" -v
+          if ($LASTEXITCODE -ne 0) { throw 'Media tests failed' }
+          python -m unittest discover -s tests -p "test_v33.py" -v
+          if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
+      - name: Build native Windows executables
+        run: python -m PyInstaller --noconfirm --clean PulseClipAI.spec
+      - name: Verify packaged worker
+        shell: pwsh
+        run: |
+          & .\dist\PulseClipAI\PulseClipWorker.exe --packaged-self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged worker test failed' }
+      - name: Generate binary update package
+        run: python make_binary_release.py --dist dist/PulseClipAI --stage release-stage --out release-out --repo "${{ github.repository }}"
+      - name: Build standalone Setup EXE
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+          if (!(Test-Path $iscc)) { throw 'Inno Setup not found' }
+          $version = python -c "from pulseclip import __version__;print(__version__)"
+          & $iscc "/DAppVersion=$version" installer/PulseClipAI.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compile failed' }
+          if (!(Test-Path release-out/PulseClipAI_Setup_x64.exe)) { throw 'Setup missing' }
+          Get-ChildItem release-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pulseclip-windows-x64
+          path: release-out/*
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: build
+    if: inputs.publish == true || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pulseclip-windows-x64
+          path: release
+      - name: Create complete draft then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_COMMIT: ${{ github.sha }}
+          RELEASE_REF: ${{ github.ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(python -c 'import json; print(json.load(open("release/release_feed.json"))["version"])')
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          TAG="v$VERSION"
+          if [[ "$RELEASE_REF" == refs/tags/* && "$RELEASE_REF" != "refs/tags/$TAG" ]]; then echo "Tag does not match app version" >&2; exit 1; fi
+          # Never overwrite previously published releases; build a new version.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; use a new version. No release changed."
+            exit 0
+          fi
+          gh release create "$TAG" release/* --target "$RELEASE_COMMIT" --draft --title "PulseClip AI $VERSION" --notes "Windows 11 x64. Tested in Windows CI; unsigned beta. Install via Setup EXE; release_feed.json serves the in-app updater."
+          gh release edit "$TAG" --draft=false --latest
+          gh release view "$TAG" --json url,assets,isDraft
