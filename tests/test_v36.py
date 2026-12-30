@@ -102,6 +102,48 @@ class ObsTests(unittest.TestCase):
             cap.event(start);cap.poll({'outputActive':True,'outputDuration':500,'outputPaused':True},100,.1);cap.event(end);self.assertEqual(cap.take(),[])
             cap.poll({'outputActive':True,'outputDuration':9000},100,.1);cap.event(end);self.assertEqual(cap.take(),[])
             cap.event(start);cap.poll({'outputActive':True,'outputDuration':500},100,.1);cap.event({'eventType':'RecordFileChanged'});cap.event(end);self.assertEqual(cap.take(),[])
+    def test_loopback_obs_and_http_to_saved_journal(self):
+        # Real local sockets, simulated OBS server: no live OBS or Dota needed.
+        from websockets.sync.server import serve
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'fake-record.mkv';path.write_bytes(b'synthetic media identity')
+            recording=threading.Event();stopping=threading.Event();started=threading.Event();done=threading.Event();times=[]
+            def send(ws,op,d):ws.send(json.dumps({'op':op,'d':d}))
+            def handler(ws):
+                try:
+                    send(ws,0,{'rpcVersion':1,'authentication':{'salt':'salt','challenge':'challenge'}})
+                    ident=json.loads(ws.recv(timeout=3));self.assertEqual(ident['d']['authentication'],gsi_obs.auth_response('test','salt','challenge'));send(ws,2,{'negotiatedRpcVersion':1})
+                    sent_start=False;sent_stop=False
+                    while not done.is_set():
+                        req=json.loads(ws.recv(timeout=3));self.assertEqual(req['d']['requestType'],'GetRecordStatus')
+                        active=recording.is_set() and not stopping.is_set()
+                        if active and not sent_start:
+                            times.append(time.monotonic());sent_start=True;send(ws,5,{'eventType':'RecordStateChanged','eventData':{'outputState':'OBS_WEBSOCKET_OUTPUT_STARTED'}});started.set()
+                        if stopping.is_set() and sent_start and not sent_stop:
+                            sent_stop=True;send(ws,5,{'eventType':'RecordStateChanged','eventData':{'outputState':'OBS_WEBSOCKET_OUTPUT_STOPPED','outputPath':str(path)}})
+                        send(ws,7,{'requestId':req['d']['requestId'],'requestStatus':{'result':True},'responseData':{'outputActive':active,'outputPaused':False,'outputDuration':int((time.monotonic()-times[0])*1000) if active else 0}})
+                except Exception:
+                    if not done.is_set():raise
+            with serve(handler,'127.0.0.1',0) as server:
+                th=threading.Thread(target=server.serve_forever,daemon=True);th.start()
+                bridge=gsi_obs.Bridge(d,'a'*64,'test',server.socket.getsockname()[1],gsi_port=0)
+                try:
+                    deadline=time.monotonic()+5
+                    while not bridge.status()['obs'] and time.monotonic()<deadline:time.sleep(.03)
+                    self.assertTrue(bridge.status()['obs']);recording.set();self.assertTrue(started.wait(3));time.sleep(.65)
+                    url=f'http://127.0.0.1:{bridge.receiver.port}/gsi'
+                    for i,k in enumerate([0,0,1,1,2,2]):
+                        s=gsi.PRE if i==0 else gsi.POST if i==5 else gsi.PLAY
+                        data=json.dumps(payload(k=k,clock=i-1,state=s)).encode()
+                        with urllib.request.urlopen(urllib.request.Request(url,data=data),timeout=2) as r:self.assertEqual(r.status,200)
+                        time.sleep(.65)
+                    stopping.set();deadline=time.monotonic()+5
+                    while not bridge.status()['saved'] and time.monotonic()<deadline:time.sleep(.05)
+                    self.assertEqual(bridge.status()['saved'],1)
+                    summary=json.loads(gsi.journal_path(d,fingerprint(path)).read_text());self.assertTrue(summary['complete']);self.assertEqual(len(summary['events']),2)
+                    self.assertGreater(summary['events'][1]['time'],summary['events'][0]['time']);self.assertNotIn('123456789',json.dumps(summary))
+                finally:
+                    done.set();bridge.close();bridge.thread.join(4);bridge.receiver.thread.join(3);server.shutdown();th.join(2)
     def test_disconnect_no_path(self):
         cap=gsi_obs.Capture();cap.event({'eventType':'RecordStateChanged','eventData':{'outputState':'OBS_WEBSOCKET_OUTPUT_STARTED'}});cap.disconnected('test');self.assertFalse(cap.active);self.assertEqual(cap.take(),[])
 

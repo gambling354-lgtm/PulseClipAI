@@ -5,7 +5,7 @@ if not exist ".venv\Scripts\python.exe" (
   pause
   exit /b 1
 )
-".venv\Scripts\python.exe" -m pip install "pyinstaller>=6.15,<7" "numpy>=1.26,<3" "websocket-client>=1.8,<2"
+".venv\Scripts\python.exe" -m pip install "pyinstaller>=6.15,<7" "numpy>=1.26,<3" "websockets>=15,<17"
 if errorlevel 1 goto fail
 ".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean PulseClipAI.spec
 if errorlevel 1 goto fail

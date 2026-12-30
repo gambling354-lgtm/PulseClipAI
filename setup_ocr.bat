@@ -17,7 +17,7 @@ if errorlevel 1 goto manual
 ".venv\Scripts\python.exe" -c "from pulseclip.core import binary,run; print(run([binary('tesseract'),'--list-langs']).decode())"
 if errorlevel 1 goto manual
 echo Tesseract installed. English data 'eng' is required for digits.
-".venv\Scripts\python.exe" -m pip install "numpy>=1.26,<3" "websocket-client>=1.8,<2"
+".venv\Scripts\python.exe" -m pip install "numpy>=1.26,<3" "websockets>=15,<17"
 if errorlevel 1 echo NumPy not installed; K/D/A OCR still works.
 pause
 exit /b 0

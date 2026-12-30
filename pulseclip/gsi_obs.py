@@ -103,14 +103,19 @@ class Bridge:
         try:
             factory=self.factory
             if factory is None:
-                import websocket
-                factory=websocket.create_connection
+                from websockets.sync.client import connect
+                class Socket:
+                    def __init__(self,url):self.conn=connect(url,open_timeout=2,close_timeout=.3,proxy=None,max_size=1024*1024)
+                    def recv(self):return self.conn.recv(timeout=2)
+                    def send(self,value):self.conn.send(value)
+                    def close(self,timeout=None):self.conn.close()
+                factory=Socket
         except ImportError:
-            self.capture.disconnected('Нет websocket-client; переустановите зависимости');return
+            self.capture.disconnected('Нет websockets; переустановите зависимости');return
         while not self.stop.is_set():
             ws=None
             try:
-                ws=factory(f'ws://127.0.0.1:{self.port}',timeout=2,http_proxy_host=None,http_proxy_port=None,http_no_proxy=['127.0.0.1'],suppress_origin=True)
+                ws=factory(f'ws://127.0.0.1:{self.port}')
                 client=Client(ws,self.password,self.capture.event)
                 while not self.stop.is_set():
                     result,at,rtt=client.status();self.capture.poll(result,at,rtt)

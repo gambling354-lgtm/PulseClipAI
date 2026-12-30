@@ -10,7 +10,7 @@ if not exist ".venv\Scripts\python.exe" py -3.12 -m venv .venv
 if errorlevel 1 goto fail
 ".venv\Scripts\python.exe" -c "import tkinter; print('Python and Tk OK')"
 if errorlevel 1 goto fail
-".venv\Scripts\python.exe" -m pip install "websocket-client>=1.8,<2"
+".venv\Scripts\python.exe" -m pip install "websockets>=15,<17"
 if errorlevel 1 goto fail
 ".venv\Scripts\python.exe" -c "from pulseclip.core import binary; print(binary('ffmpeg')); print(binary('ffprobe'))" >nul 2>nul
 if not errorlevel 1 goto done
