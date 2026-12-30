@@ -1,0 +1,223 @@
+## 0.35.0 — Windows release infrastructure
+- CI с проверкой Windows x64, сборкой PyInstaller, упаковкой ZIP и Inno Setup.
+- Готовый бинарный путь установки без локальной компиляции, регистрация удаления и сценарий отката версии.
+- GitHub Releases feed, проверка CDN, потоковая проверка архивов, выключаемая автопроверка.
+- Инфраструктура и исходники подготовлены; GitHub-репозиторий и реальная Windows-сборка пока не подтверждены.
+
+## 0.34.0 — Queue, Mix & Focus
+- Studio: SQLite-очередь завершённых OBS-записей, отдельные статусы, отмена и повтор.
+- Двухдорожечный кэшируемый прокси предпросмотра, уровни 0–200%, speech/duck, плавные края при экспорте.
+- Опциональная локальная AST-модель и отдельный Windows-установщик CPU/CUDA, эвристический резерв.
+- Экспериментальный визуальный трекер выбранного участка, масштаб 1–2×, кроп до масштабирования.
+- PNG-обложки и подсказки заголовков, локальная регуляризованная модель пользовательских оценок, generic-профиль без Dota OCR.
+- Локальная страница релиза, интеграция с прежним механизмом обновлений (без развёрнутого сервера).
+- Проверки синтетического видео и аудио, GUI, обратная совместимость. Физический Windows/NVENC/AST не проверены.
+
+## 0.33.0 — Studio Pro
+- Расширенный режим, маркировка серий личных убийств, кандидаты тимфайтов, голосовых реакций и восстановления низкого HP. Падение дополнительных детекторов не удаляет K/D/A.
+- Полноширинный таймлайн, реальные аудиоогибающие, разрез, объединение, монтаж из одной или нескольких записей в один MP4 с автоподбором бюджета, черновая и сохранённая отмена/повтор.
+- Диалоги вертикального кадра и субтитров, локальный Whisper для выбранной дорожки/отрезка, текст, стиль, SRT, заголовок.
+- Локальная подстройка ранжирования по оценкам, ограничена и отключаема.
+- Проверка обновлений из папки и опционального доверенного HTTPS-канала, раздельная проверка манифеста/контрольных сумм; официальный endpoint не установлен.
+- Переработана компоновка, сохранён мини-плеер 0.32 и OCR.
+
+## 0.32.0 — Плеер и голосовые реакции
+- Воспроизведение с текущей позиции, native VLC seek, прямой щелчок/drag шкалы, пауза, ±5 с, диапазон клипа/всей записи.
+- Независимая двухдорожечная локальная эвристика голосовых реакций; сохранение подтверждённых клипов K/D/A, отдельные кандидаты, кэш.
+- Опциональная обработка фраз Whisper на обеих дорожках, в том числе возможное раздражение. Не является классификатором эмоций.
+- Тесты таймлайна, очереди native seek, синтетической акустики и FFmpeg двухдорожечного входа.
+
+## 0.31.0 — Non-destructive trim editor
+- Inline timeline with draggable trim handles, event markers, scrub positioning, local zoom and full-source scope.
+- Five-second start/end nudges, saved-boundary revert, in-memory drafts retained when switching moments; instant list length updates.
+- Save writes edited boundaries to history, preview and export use updated bounds, original recording unchanged. Graphic edits are saved on normal close.
+- Linux actual GUI/test export 1080x1920/60, exactly 3 seconds. Windows verification pending.
+
+## 0.30.0 — Aspect-fitted preview & embedded player
+- Aspect-fitted surface with no oversized black canvas; decoded image matches surface up to 1600x900, larger bounded cache, debounced resizes.
+- Optional native LibVLC 3 player, selected clip start/stop, pause/resume, volume, async orchestration; explicit external FFplay fallback instead of surprise window.
+- Installer checks and attempts to install VLC via WinGet, nonfatal if unavailable.
+- Linux GUI actual still preview geometry/resize/unavailable VLC graceful recovery; native player lifecycle tested using fake backend only. Windows VLC rendering/audio remain unverified.
+
+## 0.29.0 — Calibration guard
+- Quick K/D/A OCR preview at selected frame after calibration; optional profile saved only on successful read.
+- Bounded preflight before full OCR / match autosync; broad stats panels rejected and no full video scan when sample reads fail.
+- CPU vs GPU OCR check before expensive NVDEC scan; CPU fallback on mismatch.
+- Live readable-frame count and kills; local diagnostic 30-second source-resolution video without audio.
+- Real supplied single demo HUD screenshot and clean left-HUD synthetic worker / Tk GUI tests. Real expanded HUD and full Windows match pending.
+
+## 0.28.0 — HUD and Studio
+- Current Dota left K/D/A region, resolution-normalized, wider fallback on both left and right; local-contrast OCR based on provided HUD screenshot.
+- Current results cleared on scan start; old recordings remain in history when no new result found. Cache version incremented.
+- Cached nine-slice rounded buttons/cards, dark headings, larger metrics, zebra rows, progress percentage and elapsed time.
+- Remove rejected experimental setup launcher EXE; provide Install_or_Update.bat using existing graphical setup wizard.
+- User-provided screenshot recognized as 2/0/0 at supplied and rescaled 1080p/1440p. Clean temporal synthetic clip and GUI smoke passed. Complex bright synthetic HUD remains a limitation. See V28_TEST_RESULTS.txt.
+
+## 0.27.0 — Studio / Windows installer
+- Native Windows x64 GUI bootstrap and progress installer; Windows-side paired PyInstaller GUI/worker executables with dependency detection, self-test and shortcut creation.
+- New black-purple Studio, adaptive cached preview, HUD calibration dialog, K/D/A profile, review sorting/ratings/favorites/rejections, configurable analysis/export and OBS readiness.
+- Automatic glyph-assisted HUD discovery, temporal multikill detection, split-digit OCR retry, strict default and separately labelled hybrid evidence.
+- Optional GPU decode and real hardware capability probes; CPU fallback, independent worker, persistent settings, improved resizing and analysis cancellation.
+- OpenDota match alignment from sufficiently unique independent kill observations, manual fallback.
+- Synthetic and Linux UI tests; Windows physical machine / real Dota match not tested. See V27_TEST_RESULTS.txt.
+
+## 0.24.0
+- Windows UI recovery: request per-monitor-v2 DPI awareness before creating Tk, with safe fallbacks for older Windows/Tk combinations.
+- Debounce top-level window resize/maximize events; defer timeline redraw and preview generation until the window settles. After resize, request a native Win32 full-window redraw to clear stale/black repaint regions.
+- Move history, export-catalog and OBS-queue reads (including file-stat checks) off the Tk event thread. Results carry sequence numbers so stale background refreshes cannot overwrite newer filters.
+- Add a UI heartbeat watchdog and timing logs for long resize/refresh operations in `pulseclip.log`.
+- GUI smoke under Xvfb: repeated maximize-like geometry changes, resize gate, asynchronous history refresh, demo load, rapid seeks, analysis, editing, export and catalog persistence passed. Targeted v0.22/v0.23 regressions: 21/21 passed.
+- Important: Xvfb/Linux cannot verify native Windows DWM/Tk rendering or Win32 `RedrawWindow`; the user's Windows machine remains the final validation target. A 300-second full historical test run did not finish in the available execution window; no claim that the entire historical suite passed.
+
+## 0.23.0
+- Tk responsiveness: coalesced progress updates, bounded UI event drain, debounced timeline redraw on resize/seek, single serial preview worker, non-blocking FFplay shutdown, bounded in-window log history.
+- Fixed adaptive clip floor: 90% of requested duration instead of 65%; expansion cap raised to 160% unless explicit max_clip is set. Default upgraded from 30 to 45 seconds and candidate count from 8 to 20 when prior values were factory defaults.
+- Preserve full detected joint-activity episode with 8 s lead-in and 12 s aftermath when no explicit maximum is set.
+- Added top-right Dota HUD/kill-feed visual-change candidates, independent of audio peaks; explicitly marked as uncertain and not player-attributed. CLI defaults to 20 candidates, 45-second target and score floor 10; `--no-killfeed` disables the visual scan.
+- Added opt-in OpenDota Match ID import for parsed per-player kills_log with slot and recording-time offset. Standard-library HTTP client only; no Steam credentials or API key.
+- 13 new v0.23 tests passed; actual Tk GUI smoke passed under Xvfb; existing FFmpeg, settings migration, clip-boundary and sound-reference regressions passed. Full historical suite did not complete within the available run window; Windows 11, physical RTX 5060 Ti, Whisper and real-match precision still require user's machine/real data.
+
+# PulseClip AI — журнал релизов
+
+## 0.22.0
+- Optional NumPy global camera translation and uniform exposure correction with residual baseline; GUI enabled by default, CLI opt-in.
+- Export pack recovery with private recipe, full output SHA-256 receipts and source fingerprint verification. Refuse unreceipted existing output or legacy packs.
+- Full 236 tests passed. Synthetic long-camera-motion regression and real MKV test; interrupted CPU-rendered vertical pack recovery smoke, both 1080×1920/60 files pass QC, first unchanged by SHA-256 and mtime.
+- No physical Windows/NVENC or real match verification.
+
+## 0.21.0
+- Optional post-mix LUFS measurement and peak-aware bounded gain; QC loudness metrics.
+- Zoomable timeline, clip split, redo and source-time caption slicing.
+- Portable validated edit project snapshots, safe merge after file relocation, CLI support.
+- Multi-reel pack planning and rendering with interruption manifest and catalog entries.
+- RAM preview LRU, manual review queue protection, stale history guard, disk-space monitoring.
+- Speech confidence gating and nearby setup context; synthetic speech tests only.
+- Full 228 tests passed. Real 2-project relocation and 2-reel 1080×1920/60 CPU CLI smoke with measured −15.97/−16.05 LUFS. Windows GUI, physical GPU and real matches pending.
+
+## 0.20.0
+- Full joint-activity spans, gap tolerance, target-sized sustained-energy focus and coverage-weighted bonus; no artificial 24-second segmentation.
+- Nearby microphone reaction context with in-clip gating and non-duplicated acoustic scoring; explicit heuristic labels.
+- Timeline episode/focus spans, review filter, diagnostic coverage, local signals JSON in GUI and CLI.
+- Full 198 tests passed; all 8 new tests also passed after the filter update, including real synthetic MKV analysis. Real 17-second 1080×1920/60 H.264/AAC CPU CLI export and QC passed. Artificial 2-hour feature benchmark: 28/28 planted spans and foci. GUI/Windows/actual GPU/real matches pending.
+
+## 0.19.0
+- Searchable source archive with status and approved-count filters; preserve selection on refresh.
+- Explicit per-source OBS role persistence, including disabled tracks, reset to automatic roles, cross-recording compilation and CLI reuse.
+- OCR temporal event grouping across both passes, deduplicated samples, persistent-banner suppression and onset anchoring with logged ignored spans.
+- Full 190 tests passed; final updated 6-test suite passed. Synthetic real OCR and 1080×1920/60 CPU CLI compilation/QC passed, including measured saved audio track. GUI/Windows/actual GPU/real matches pending.
+
+## 0.18.0
+- Multi-recording compilation directly from original archived matches, exact budget and per-source non-overlap selection, manual ordering and inclusion.
+- Independent source roles, consistent stereo AAC including silent inputs, GPU fallback rebuild, source signature checks, separate cross-recording manifest and correctly offset SRT.
+- Multi-source catalog migration and search; CLI compilation from saved history.
+- Full 184 tests passed, including 7 new tests; real multi-source 1080x1920/60 CPU CLI export and QC passed. NVENC failure simulated; GUI/Windows/real GPU/actual match validation pending.
+
+## 0.17.0
+- Optional one-pass high-confidence waveform-copy detection in separate game/mic input; residual analysis, independent original audio unchanged, separate cache and diagnostic counts.
+- Word-timed emotional phrase anchors, bounded context protection and no reaction bonus for phrases outside the clip; transcript view trims available words.
+- Guard stale GUI source signatures before analysis or export. Audit/timeline feedback for corrected audio and speech anchors.
+- Full 176-test run passed; final updated 9-test suite, 12 speech and 11 context regressions passed. Real 1080x1920/60 CPU CLI export and QC passed; GUI/Windows/GPU/real match pending.
+
+## 0.16.0
+- Native ttk rounded card/button skin with state-dependent borders and accessible text contrast; font and table refinements.
+- Persistent export catalog for manual, queued, montage and CLI MP4 with file-stat status, search, folder/open/copy and explicit full quality inspection.
+- Local source-bound bookmark manager, deduplicated CSV/JSON imports, manual hints and persistence across re-analysis and restart.
+- Full 167-test suite and separate 7-test update suite passed (one additional test added during full run); real CLI two-MP4 catalog and QC passed. Native GUI smoke skipped without desktop; Windows, GPU and actual match validation pending.
+
+## 0.15.0
+- New smart dual composition: motion-compensated bounded horizontal pan above complete overview, manual override.
+- Optional neutral titles and channel text, persisted in queued plans; fixed strict export option wiring in GUI.
+- Optional embedded chapter marker import for automatic and manual analysis.
+- Actual local synthetic 1080p60 NVENC-request/CPU end-to-end render benchmark.
+- 161 automated tests passed; real encoded crop/overview/branding and MKV chapter tests, strict smart-dual CLI export with QC. Windows/GPU/real-match validation pending.
+
+## 0.14.0
+- Bounded event/speech-aware clip boundary refinement with explicit cut/coverage diagnostics; fixed-length mode unchanged.
+- Word-timed partial captions and reuse of available automatic speech after manual clip edits.
+- Exact budgeted non-overlapping montage selection, preview plan, optional strongest-first ordering.
+- 153 automated tests passed; synthetic context benchmark and actual encoded montage order tests; strict CLI montage and technical inspection. Real-match, Windows and GPU validation pending.
+
+## 0.13.0
+- One-pass aligned game/microphone analysis, independent channels and combined envelope extraction; cached, falls back to sequential reads.
+- Non-destructive batch exported-media technical inspection, actual complete decode, sampled black/static and silence warnings, JSON report.
+- Optional strict pre-publication decoding and minimum free-space guard.
+- 142 automated tests passed; real synthetic audio and corrupted-media tests, 10-minute reproducible audio-only benchmark (2.04x in this environment), strict CLI export and QC. Windows/GPU/real-match validation pending.
+
+## 0.12.0
+- Optional temporal joint-activity detector and model-free microphone burst candidates, with explicit confidence limitations.
+- Explainable score components, review filters and timeline markers.
+- Align delayed audio tracks during feature extraction, speech preparation, audio matching, inspection and final render/mix.
+- Title-aware OBS track suggestions, corrected two-track fallback, mixed output default for fresh GUI configurations.
+- 133 automated tests passed; synthetic hour-long feature benchmark, real MKV timeline and export regression tests, CLI validation. Windows/GPU/real-match validation pending.
+
+## 0.11.0
+- Persistent immutable queued export plans, stable output names, per-file SHA-256 receipts and crash recovery.
+- Validate completed outputs, full decode for orphaned published results, recreate deleted results and never overwrite altered outputs.
+- Persistent queue pause, per-job completion count, graceful close requeues active work.
+- Local verified ZIP backup of SQLite history, queue and settings; CLI backup/check and optional full dependency setup.
+- 124 automated tests; Windows/GPU/real-match validation pending.
+
+## 0.10.0
+- Smart scoring: local contrast, corroboration, persistence, isolated-burst penalty; context-sensitive boundaries.
+- Exact cardinality-limited weighted interval selection, explicit marker priority, legacy comparison switch.
+- Candidate audit, restore, local JSON and independent annotation evaluation (precision/recall/F1 and coverage).
+- Optional NumPy feature calculation with equivalent standard-library path and bounded OCR coverage.
+- 120 automatic tests passed; synthetic 1080p60 full video benchmark, CLI evaluation check, pure feature benchmark. Real-match and Windows validation pending.
+
+## 0.9.0
+- Per-clip layout and fixed 2-axis crop with actual still preview; persistent and montage-aware.
+- Microphone high-pass/compression and optional sidechain ducking; pad short key tracks to clip duration.
+- Local 10-second OBS audio track check, duplicate-signal indication, export presets and CLI options.
+- 106 automated tests passed, including synthetic actual FFmpeg render/audio validation; Windows/GPU/real-match validation pending.
+
+## 0.8.0
+- Conservative OCR event classification, scan region and interval, repeated-overlay consolidation, event anchors and weighting.
+- Dual-view vertical composition, per-clip title, caption position and review categories.
+- FFprobe verification before export publication; uniform encoder fallback for montage, final timestamp offsets.
+- 95 automated tests passed, including synthetic actual OCR and FFmpeg rendering; Windows/GPU/real-match validation pending.
+
+## 0.7.0
+- Complete transcript search, clip creation from speech, full-recording SRT, optional local history retention.
+- More contextual phrase-based reaction evidence, language selection, progress/cancellation and validated segments.
+- Optional hard automatic clip duration and optimal whole-clip montage budget.
+- Chunked NumPy reference-sound matching with standard Python fallback; decoder exit timeout.
+- 84 tests passed (including simulated Whisper worker); actual Windows, Dota and Whisper model validation pending.
+
+## 0.6.0
+- Optional offline reference-audio fingerprint matching; user-provided samples only.
+- Activity timeline, review filters and sorting, undo, persistent manual edits.
+- Opt-out rejected clips from automated/bulk exports; optional 720×1280 output.
+- 72 automated tests passed; actual Dota recording and Windows GPU validation pending.
+
+## 0.5.0
+- Persistent manual multi-file batch queue, independent of automatic OBS monitoring.
+- Minimum candidate score, local export manifests, source stability verification.
+- 62 automated tests, including two-file batch export integration.
+
+## 0.4.0
+- Offline JSON event import, source-time alignment and player filtering.
+- 2Hz motion features, robust visual-flash suppression, short audio bursts, optional NVDEC/CPU fallback.
+- Preview render, window-adaptive still preview, manual caption editor, fade, caption persistence.
+- Localized settings, queue pause/removal, malformed settings recovery, logging rotation and process inactivity timeouts.
+- 55 automated non-GUI tests; 60s 1080p60 benchmark. GUI smoke test unavailable without a display.
+
+## 0.3.0
+- Persistent OBS queue, crash recovery, idempotent retry, local feature cache.
+- Ratings, preferences, CSV markers, activity-directed pan, montage, SRT and styling.
+- Local Windows EXE build script; no Windows executable built here.
+- 40 automated tests.
+
+## 0.2.0
+- Ranking profiles, adaptive clip boundaries, favorites, timeline, vertical preview, demo recording.
+- Audio mix and subtitle rendering, diagnostics, 26 tests.
+
+## 0.1.0
+- Basic desktop studio, FFmpeg import/probe/analyze/export, OBS folder monitoring, OCR/Whisper modules.
+- 12 tests.
+
+## 0.26.0 — Studio / personal K/D/A
+- Основной запуск новой компактной оболочки с отдельным media worker; старая сохранена в start_legacy.bat.
+- Автоматический поиск и ручная калибровка K/D/A, OCR по всей записи, подтверждение последовательных чтений, явная погрешность.
+- Импорт выбранного игрока и hero-only kills_log; сохранение каждого обнаруженного убийства и объединение в эпизоды.
+- Отмена, коалесцирование статуса, ограниченный предпросмотр, отдельный FFplay, журнал зависаний.
+- Отдельный setup_ocr.bat. Подробные ограничения и сценарий теста в новом README.

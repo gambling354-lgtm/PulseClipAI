@@ -1,0 +1,4 @@
+Synthetic 2560x1440 60 FPS, 2 s clips, CPU filter only, 3 runs each
+Old full-scale first: [1.742, 1.889, 2.227] median 1.889
+New crop-first: [1.38, 0.644, 1.526] median 1.38
+Speed ratio: 1.37

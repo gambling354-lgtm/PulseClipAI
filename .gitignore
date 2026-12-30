@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+release-stage/
+release-out/
+*.zip
+*.sqlite3
+*.sqlite3-*
+userdata/
+cache/
+runtime_paths.json
+release_manifest.json
+*.log
+.env

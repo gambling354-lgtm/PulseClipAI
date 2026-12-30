@@ -1,0 +1,7 @@
+PulseClip AI 0.35 — checked in Linux workspace.
+test_v35.py: 6/6 PASS: synthetic PE x64 headers only; binary archive packaging, same-repo/CDN restrictions, malicious URL and hash rejection, cancellation, legacy defaults.
+test_v33.py: 18/18 PASS.
+test_v34.py: 7/7 PASS, including FFmpeg media export / mixed proxy / cover.
+Python compileall PASS. YAML parsed.
+Windows CI, PowerShell installer, Inno Setup, Windows 11 device, actual GitHub release download and signed binaries NOT tested.
+GitHub connection verified, list of accessible repos was empty; no commit or release published.
