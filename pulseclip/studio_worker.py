@@ -17,7 +17,7 @@ def local_history():
 def local_profile():return studio_pro.profile(local_history())
 
 def execute(job,stop,progress,log):
-    from . import studio_batch, mix_preview
+    from . import studio_batch, mix_preview, gsi
 
     kind=job["kind"]
     if kind=="batch_rows":return studio_batch.rows()
@@ -171,7 +171,7 @@ def execute(job,stop,progress,log):
         gpu=bool(job.get("gpu_decode",False))
         want_supplement=mode in ("hybrid","smart")
         from . import preference_model
-        history=local_history() if prefs["personalize"] and mode not in ("ocr","match") else []
+        history=local_history() if prefs["personalize"] and mode not in ("ocr","match","gsi") else []
         learned=studio_pro.profile(history);model=preference_model.train(history)
         def personalize(rows):return preference_model.apply(studio_pro.personalize(rows,learned),model)
         if model:log(f"Локальная модель ранжирования: {model['samples']} оценок")
@@ -182,7 +182,17 @@ def execute(job,stop,progress,log):
             try:source_tracks.save(m,{"game":job["game"],"mic":job["mic"],"audio":job["game"] if job["game"] is not None else job["mic"]},identity)
             except (OSError,ValueError) as e:log("Выбор дорожек не сохранён: "+str(e))
         cache=FeatureCache(storage.ROOT/"cache",m.path) if job.get("cache",True) else None
-        if mode=="match":
+        # Prefer an exact, complete telemetry journal for normal kill modes.
+        # Partial journals remain explicit opt-in; never combine unaligned duplicate kills.
+        journal=gsi.load(storage.ROOT,identity,m.duration) if mode in ("auto","ocr","hybrid","voice_hybrid","smart","gsi") else None
+        used_gsi=bool(journal and (journal["complete"] or mode=="gsi"))
+        exact_source="Dota GSI + OBS" if used_gsi else "K/D/A"
+        if mode=="gsi" and not used_gsi:
+            raise ValueError("Для этой записи нет синхронизированного журнала GSI. Используйте K/D/A или запишите следующий матч с подключением GSI/OBS.")
+        if used_gsi:
+            events=journal["events"];source=exact_source;fallback=journal["reason"]
+            log(f"GSI: {len(events)} событий • {fallback}");progress(ocr_end if mode!="gsi" else .98,"Локальный журнал Dota GSI / OBS")
+        elif mode=="match":
             offset=job.get("offset")
             if offset is None:
                 progress(.02,"Автосинхронизация журнала по личным убийствам")
@@ -232,11 +242,11 @@ def execute(job,stop,progress,log):
                     lambda p,s:progress((.40+.16*p if mode=="smart" else .53+.22*p if mode=="hybrid" else .53+.46*p if mode=="voice_hybrid" else .99*p),s),
                     log,cache,prefs,job.get("speech",False),job.get("device","cpu"))
                 clips=voice_reactions.merge(clips,personalize(voices),max(8,prefs["extra_limit"]))
-                source=("K/D/A + голосовые кандидаты" if events else "Голосовые кандидаты (не подтверждённые убийства)")
+                source=(exact_source+" + голосовые кандидаты" if events else "Голосовые кандидаты (не подтверждённые убийства)")
                 if not voices:log("Выраженные голосовые реакции не обнаружены.")
             except (core.MediaError,OSError,ValueError) as e:
                 log("Аудио: "+str(e));fallback=(fallback+" • " if fallback else "")+str(e)
-        if mode=="heuristic" or want_supplement or (mode=="auto" and not clips):
+        if mode=="heuristic" or want_supplement or (mode=="auto" and not clips and not used_gsi):
             if fallback:log("Переход к поиску активности: "+fallback)
             # Do not silently pretend audio/visual guesses are player kills.
             try:
@@ -266,7 +276,7 @@ def execute(job,stop,progress,log):
                             exact.score_details["has_combat_candidate"]=True
                             exact.reasons.append("Совпадает с кандидатом командной драки (активность звука и движения)")
                 clips=studio_selection.extras(clips,guesses,prefs["extra_limit"])
-                source="K/D/A + голосовые и игровые кандидаты" if events else "Кандидаты активности (личные убийства не распознаны)"
+                source=exact_source+" + голосовые и игровые кандидаты" if events else "Кандидаты активности (личные убийства не распознаны)"
             else:clips=guesses;source="Активность движения/звука (не личные убийства)" if prefs["game_profile"]=="generic" else "Эвристика движения/звука/HUD (не личные убийства)"
         if mode=="smart":
             try:
@@ -278,7 +288,7 @@ def execute(job,stop,progress,log):
                         covered.score_details["has_hp_candidate"]=True
                     else:clips.append(c)
                 clips.sort(key=lambda c:(c.start,c.end))
-                source=("K/D/A + расширенные кандидаты" if events else "Расширенные кандидаты, K/D/A не подтверждён")
+                source=(exact_source+" + расширенные кандидаты" if events else "Расширенные кандидаты, K/D/A не подтверждён")
             except (core.MediaError,OSError,ValueError) as e:
                 log("HP: "+str(e))
         studio_pro.tag_multikills(clips)

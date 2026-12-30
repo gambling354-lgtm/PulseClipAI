@@ -1,3 +1,6 @@
+## v0.36.0 (development)
+- Local Dota GSI receiver; read-only OBS WebSocket 5 synchronization, exact completed recording fingerprint, full-vs-partial match gating, optional GSI-only mode, OCR fallback, setup/status dialog, 14 synthetic tests. No physical Windows or live Dota/OBS validation yet.
+
 ## 0.35.0 — Windows release infrastructure
 - CI с проверкой Windows x64, сборкой PyInstaller, упаковкой ZIP и Inno Setup.
 - Готовый бинарный путь установки без локальной компиляции, регистрация удаления и сценарий отката версии.

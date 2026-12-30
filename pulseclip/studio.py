@@ -15,7 +15,7 @@ from .studio_tools import StudioTools
 from .review import UndoStack
 
 BG="#0e0b15"; PANEL="#15111e"; FIELD="#262034"; TEXT="#f8f5ff"; MUTED="#a99dbd"; PURPLE="#8051e8"; EDGE="#3b2e51"; CARD="#21192e"; GREEN="#80ddb1"
-MODES={"Авто: K/D/A → активность":"auto","Только мои убийства (K/D/A)":"ocr","Журнал матча • мои убийства":"match","Активность / реакции":"heuristic","Убийства + драки и реакции":"hybrid","Убийства + голосовые реакции":"voice_hybrid","Только голосовые реакции":"reactions","Расширенный: K/D/A + HP + голос":"smart"}
+MODES={"Авто: K/D/A → активность":"auto","Только мои убийства (K/D/A)":"ocr","Журнал матча • мои убийства":"match","Активность / реакции":"heuristic","Убийства + драки и реакции":"hybrid","Убийства + голосовые реакции":"voice_hybrid","Только голосовые реакции":"reactions","Расширенный: K/D/A + HP + голос":"smart","Журнал Dota GSI / OBS":"gsi"}
 LAYOUTS={"Весь экран игры":"fit","Кадр по центру":"crop","Двойной кадр":"dual","Обзор + автодвижение":"smart_dual","Автокроп 9:16":"follow"}
 
 def stamp(t):
@@ -30,7 +30,7 @@ def parse_time(value):
 
 class Studio(StudioTools):
     def __init__(self,root):
-        self.root=root;self.media=None;self.identity=None;self.clips=[];self.roi=None;self.match=None
+        self.root=root;self.gsi_bridge=None;self.media=None;self.identity=None;self.clips=[];self.roi=None;self.match=None
         self.undo_stack=UndoStack(30);self.draft_undo=[];self.draft_redo=[];self.trim_originals={};self.edit_index=None;self.trim_visible=True
         self.job=None;self.done=None;self.failed=None;self.analysis_had_previous=False;self.preview_job=None;self.preview_serial=0;self.preview_after=None;self.player=None;self.player_generation=0;self.embedded=None;self.resize_after=None;self.preview_box=None;self.playback_stopping=0.;self.playback_error=False;self.play_after_stop=False
         self.closed=False;self.closing=False;self.photo=None;self.roi_item=None;self.roi_mode=False;self.drag=None;self.current_preview=None
@@ -150,6 +150,7 @@ class Studio(StudioTools):
         self.button(header,"Открыть запись",self.open,accent=True).pack(side="right")
         self.button(header,"История",self.history).pack(side="right",padx=5)
         self.button(header,"Папка OBS",self.choose_watch).pack(side="right",padx=5)
+        self.button(header,"GSI / OBS",self.gsi_dialog,action=False).pack(side="right",padx=5)
         self.button(header,"Настройки",self.settings_dialog).pack(side="right",padx=5)
         self.update_badge=ttk.Button(header,textvariable=self.update_hint,command=self.update_dialog,style="Accent.TButton")
         info=ttk.Frame(outer,style="Card.TFrame",padding=(10,6));info.pack(fill="x",pady=(0,6))
@@ -346,6 +347,41 @@ class Studio(StudioTools):
             for k,v in vars.items():self.prefs[k]=float(v.get()) if k=="step" else v.get() if k in ("quality","speech_device","speech_model","game_profile","neural_device") else int(v.get())
             self.prefs["neural_audio"]=neural.get();self.prefs["gpu_decode"]=gpu.get();self.prefs["auto_watch"]=autowatch.get();self.prefs["personalize"]=learn.get();self.snapshot_prefs();win.destroy()
         ttk.Button(p,text="Сохранить настройки",command=save,style="Accent.TButton").pack(anchor="e",pady=10)
+    def gsi_dialog(self):
+        from . import gsi, gsi_obs
+        win=tk.Toplevel(self.root);win.title("Dota GSI • синхронизация OBS");win.geometry("640x500");win.configure(bg=PANEL);win.transient(self.root)
+        panel=ttk.Frame(win,padding=18);panel.pack(fill="both",expand=True)
+        ttk.Label(panel,text="Журнал игровых событий",style="Title.TLabel").pack(anchor="w")
+        ttk.Label(panel,text="1. Сохраните конфиг в dota 2 beta/game/dota/cfg/gamestate_integration. В Steam добавьте -gamestateintegration и перезапустите Dota 2.\n2. В OBS: Инструменты → Настройки сервера WebSocket. Включите сервер, оставьте аутентификацию.\n3. Подключитесь до начала записи и матча. Не закрывайте PulseClip; не используйте паузу/разделение файла OBS.",wraplength=595,justify="left").pack(anchor="w",pady=12)
+        def make_cfg():
+            path=filedialog.asksaveasfilename(parent=win,initialfile="gamestate_integration_pulseclip.cfg",defaultextension=".cfg",filetypes=[("Dota GSI","*.cfg")])
+            if not path:return
+            if not Path(path).name.startswith("gamestate_integration_") or Path(path).suffix.lower()!=".cfg":messagebox.showerror("Конфиг","Сохраните файл gamestate_integration_pulseclip.cfg",parent=win);return
+            try:
+                token=gsi.local_token(storage.ROOT);Path(path).write_text(gsi.config(token),encoding="utf-8");messagebox.showinfo("Конфиг","Сохранено. Перезапустите Dota 2 после установки launch option.",parent=win)
+            except (OSError,ValueError) as e:messagebox.showerror("Конфиг",str(e),parent=win)
+        ttk.Button(panel,text="Сохранить конфиг Dota 2…",command=make_cfg).pack(anchor="w",pady=5)
+        port=tk.StringVar(value="4455");password=tk.StringVar()
+        for label,var,mask in (("Порт OBS",port,""),("Пароль OBS (не сохраняется)",password,"•")):
+            row=ttk.Frame(panel);row.pack(fill="x",pady=5);ttk.Label(row,text=label).pack(side="left");ttk.Entry(row,textvariable=var,show=mask,width=25).pack(side="right")
+        state=tk.StringVar(value="Не подключено");ttk.Label(panel,textvariable=state,wraplength=590,justify="left",style="Muted.TLabel").pack(anchor="w",pady=12)
+        def connect():
+            if self.gsi_bridge:messagebox.showinfo("GSI","Уже запущено. Сначала отключитесь.",parent=win);return
+            try:
+                n=int(port.get());assert 1<=n<=65535
+                token=gsi.local_token(storage.ROOT);self.gsi_bridge=gsi_obs.Bridge(storage.ROOT,token,password.get(),n);password.set("")
+            except (OSError,ValueError,AssertionError) as e:messagebox.showerror("GSI","Не удалось запустить локальный сервер. Проверьте порт и свободен ли порт GSI 53041.",parent=win)
+        def disconnect():
+            if self.gsi_bridge:self.gsi_bridge.close();self.gsi_bridge=None
+        row=ttk.Frame(panel);row.pack(fill="x");ttk.Button(row,text="Подключить",command=connect,style="Accent.TButton").pack(side="left");ttk.Button(row,text="Отключить",command=disconnect).pack(side="left",padx=8)
+        ttk.Label(panel,text="Полный журнал используется вместо OCR автоматически. Частичный — только в режиме «Журнал Dota GSI / OBS». Видео, пароль и игровые идентификаторы не передаются наружу.",wraplength=595,style="Muted.TLabel").pack(anchor="w",pady=12)
+        def refresh():
+            if not win.winfo_exists():return
+            if self.gsi_bridge:
+                d=self.gsi_bridge.status();state.set(f"OBS: {'подключён' if d['obs'] else 'ожидание'}  •  Dota: {'матч' if d['match'] else 'сигнал' if d['gsi'] else 'ожидание'}\nКадров журнала: {d['samples']}  •  Сохранено записей: {d['saved']}\n{d['note']}")
+            else:state.set("Не подключено")
+            win.after(500,refresh)
+        refresh()
     def open_output(self):
         folder=self.output.get()
         def work():
@@ -1102,7 +1138,9 @@ class Studio(StudioTools):
         if self.trim_originals:
             if self.job:self.status.set("Дождитесь текущей операции, чтобы сохранить монтаж");return
             self.save_list(list(self.clips),self.selected(),after=self.close);return
-        self.snapshot_prefs();self.closing=True;self.watch_stop.set();self.cancel_preview();self.stop_player()
+        self.snapshot_prefs();self.closing=True;self.watch_stop.set();
+        if self.gsi_bridge:self.gsi_bridge.close();self.gsi_bridge=None
+        self.cancel_preview();self.stop_player()
         if self.resize_after:self.root.after_cancel(self.resize_after);self.resize_after=None
         if self.diag_job:self.diag_job.cancel()
         if self.update_job:self.update_job.cancel()

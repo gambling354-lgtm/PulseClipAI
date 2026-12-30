@@ -17,7 +17,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-".venv\Scripts\python.exe" -m pip install "numpy>=1.26,<3" "faster-whisper>=1.1,<2"
+".venv\Scripts\python.exe" -m pip install "numpy>=1.26,<3" "websocket-client>=1.8,<2" "faster-whisper>=1.1,<2"
 if errorlevel 1 goto fail
 ".venv\Scripts\python.exe" -m pulseclip --diagnose
 if errorlevel 1 goto fail

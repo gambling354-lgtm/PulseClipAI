@@ -14,3 +14,7 @@ runtime_paths.json
 release_manifest.json
 *.log
 .env
+
+gsi_token.txt
+gsi_journals/
+gamestate_integration_pulseclip.cfg

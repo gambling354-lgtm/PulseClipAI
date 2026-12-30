@@ -14,7 +14,7 @@ def validate(data):
         if isinstance(value,str) and len(value)<=4096:result[k]=value
     for k in ("nvenc","gpu_decode","speech","subtitles","auto_watch","personalize","caption_words","srt","fade","neural_audio","auto_updates"):
         if isinstance(data.get(k),bool):result[k]=data[k]
-    enums={"mode":{"ocr","auto","match","heuristic","hybrid","voice_hybrid","reactions","smart"},"layout":{"fit","crop","dual","smart_dual","follow"},
+    enums={"mode":{"ocr","auto","match","heuristic","hybrid","voice_hybrid","reactions","smart","gsi"},"layout":{"fit","crop","dual","smart_dual","follow"},
            "game_profile":{"dota","generic"},"neural_device":{"auto","cpu","cuda"},"audio_profile":{"off","speech","duck"},"caption_style":{"classic","pulse","minimal"},"caption_position":{"bottom","middle","top"},"quality":{"fast","balanced","high"},"speech_device":{"cpu","cuda"},"speech_model":{"tiny","base","small","medium"},"step":{.5,1.0,2.0}}
     for k,values in enums.items():
         v=data.get(k)

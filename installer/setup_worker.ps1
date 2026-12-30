@@ -7,7 +7,7 @@
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $env:PYTHONIOENCODING='utf-8'
-$Version='0.35.0'
+$Version='0.36.0'
 $Root=Join-Path $env:LOCALAPPDATA 'Programs\PulseClipAI'
 $Data=Join-Path $env:LOCALAPPDATA 'PulseClipAI'
 function Log([string]$Text) {
@@ -151,7 +151,7 @@ try {
   $venv=Join-Path $Root 'buildenv312'
   $vpy=Join-Path $venv 'Scripts\python.exe'
   if(-not (Test-Path -LiteralPath $vpy)){[void](Run-Checked $python @('-m','venv',$venv))}
-  [void](Run-Checked $vpy @('-m','pip','install','--disable-pip-version-check','pyinstaller>=6.15,<7','numpy>=1.26,<3'))
+  [void](Run-Checked $vpy @('-m','pip','install','--disable-pip-version-check','pyinstaller>=6.15,<7','numpy>=1.26,<3','websocket-client>=1.8,<2'))
   if($Speech){
     Stage 55 'Установка опционального faster-whisper'
     [void](Run-Checked $vpy @('-m','pip','install','--disable-pip-version-check','faster-whisper>=1.1,<2'))
