@@ -96,4 +96,29 @@ class Tests(unittest.TestCase):
             import struct
             self.assertEqual(struct.unpack(">II",dest.read_bytes()[16:24]),(1080,1920))
             self.assertEqual(result["path"],str(dest))
+
+from pulseclip import playerkills as p
+class KdaAutolocateTests(unittest.TestCase):
+    def test_scale_and_playhead(self):
+        media=core.Media('synthetic.mkv',300,1920,1080,[])
+        target=tuple(x*1.35 for x in (.037,.054,.052,.023))
+        seen=[]
+        def read(media,roi,at,stop=None,**kw):
+            seen.append((roi,at))
+            return (int(at//60),0,1) if roi==target else None
+        with patch.object(p,'read_roi_at',side_effect=read),patch.object(p,'_discover_region') as fallback:
+            self.assertEqual(p.discover(media,at=175),target);fallback.assert_not_called()
+        self.assertEqual(seen[0][1],175);self.assertEqual(seen[1][1],172)
+    def test_consensus_tolerates_one_glitch_but_not_unreliable(self):
+        self.assertTrue(p._consistent([(0,0,0),(18,1,1),(2,0,0),(3,1,0)]))
+        self.assertFalse(p._consistent([(8,1,0),(1,0,1),(7,0,0),(2,1,0)]))
+        self.assertFalse(p._consistent([None,(1,0,0),(1,0,0)]))
+    def test_preset_distinct_times(self):
+        m=core.Media('synthetic.mkv',.05,1920,1080,[])
+        self.assertEqual(p._sample_times(m,2),[0.])
+    def test_unreliable_preflight_rejected(self):
+        m=core.Media('synthetic.mkv',100,1920,1080,[])
+        with patch.object(p,'read_roi_at',side_effect=[(9,8,7),(1,2,3),(8,1,0),(2,1,0),(1,0,0)]):
+            self.assertFalse(p.preflight(m,p.DOTA_LEFT_ROI)['ok'])
+
 if __name__=="__main__":unittest.main()

@@ -1,3 +1,6 @@
+## K/D/A autolocate hotfix (0.35.1 and development)
+- Scaled top-left HUD presets, use current playhead plus distant samples, majority monotonic OCR chain, automatic profile reuse after reliable scan, no stale automatic ROI on failure. New K/D/A menu action. Verified previous user screenshot locally at 1080p and 1440p and simulated H.264 recordings at HUD scales 80%, 120%, 135%. No real match validation yet.
+
 ## 0.35.0 — Windows release infrastructure
 - CI с проверкой Windows x64, сборкой PyInstaller, упаковкой ZIP и Inno Setup.
 - Готовый бинарный путь установки без локальной компиляции, регистрация удаления и сценарий отката версии.

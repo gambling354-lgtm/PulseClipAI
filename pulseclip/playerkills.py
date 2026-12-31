@@ -193,7 +193,7 @@ def preflight(media,roi,stop=None,progress=lambda p,s:None,*,at=None,gpu=False,q
             vv=[r for r in sorted(readings,key=lambda r:r["time"]) if r["value"] is not None]
             if len(vv)>=3 and all(all(b>=a for a,b in zip(u["value"],v["value"])) for u,v in zip(vv,vv[1:])):break
     valid=[r for r in sorted(readings,key=lambda r:r["time"]) if r["value"] is not None]
-    pairs=any(all(b>=a for a,b in zip(u["value"],v["value"])) for i,u in enumerate(valid) for v in valid[i+1:])
+    pairs=_consistent([r["value"] for r in valid],minimum=2)
     ok=bool(pairs) if not quick else bool(valid)
     note=(f"OCR прочитал {len(valid)}/{len(readings)} контрольных кадров." if ok else
           f"OCR прочитал {len(valid)}/{len(readings)} контрольных кадров. Полный поиск не запущен. Выберите только три числа У/С/П на кадре матча или импортируйте журнал матча.")
@@ -209,20 +209,55 @@ def preflight(media,roi,stop=None,progress=lambda p,s:None,*,at=None,gpu=False,q
     progress(1,"Проверка OCR завершена")
     return {"ok":ok,"samples":readings,"readable":len(valid),"gpu":gpu_ok,"note":note}
 
-def _verified_left(media,stop=None,progress=lambda p,s:None):
-    """Only accept the known row after at least three consistent sampled readings."""
-    for roi in (DOTA_LEFT_ROI,(.036,.054,.044,.023)):
-        values=[]
-        for i,f in enumerate((.10,.25,.42,.60,.78,.90)):
+def _consistent(values,minimum=3):
+    """Find a majority monotonic chain, ignoring isolated OCR glitches.
+    Still require distinct sampled timestamps; no invented counter values.
+    """
+    values=[v for v in values if v is not None]
+    if len(values)<minimum:return False
+    lengths=[]
+    for i,v in enumerate(values):
+        lengths.append(1+max((lengths[j] for j,u in enumerate(values[:i]) if all(b>=a for a,b in zip(u,v))),default=0))
+    return max(lengths)>=max(minimum,math.ceil(.75*len(values)))
+
+def _sample_times(media,at=None):
+    upper=max(0.,media.duration-.1)
+    # The playhead is useful when the recording starts in a lobby. Also
+    # include independent distant frames, not three reads of the same image.
+    vals=[]
+    if at is not None and math.isfinite(float(at)) and float(at)>0:
+        t=min(upper,max(0.,float(at)));vals.extend([t,max(0,t-3),min(upper,t+3)])
+    vals.extend(media.duration*f for f in (.10,.25,.42,.60,.78,.90))
+    return list(dict.fromkeys(round(min(upper,max(0,t)),2) for t in vals))
+
+def _left_presets():
+    # Base geometry from the user's HUD screenshot. OBS scales pixels, while
+    # Dota HUD settings may move all three digits relative to the frame.
+    yield DOTA_LEFT_ROI
+    yield (.036,.054,.044,.023)
+    for scale in (.80,1.20,.90,1.10,.70,1.35,1.50):
+        yield tuple(x*scale for x in (.037,.054,.052,.023))
+    # Some layouts offset the row without scaling the font proportionally.
+    for dx,dy in ((-.008,0),(.008,0),(0,-.009),(0,.009)):
+        yield (.037+dx,.054+dy,.057,.024)
+
+def _verified_left(media,stop=None,progress=lambda p,s:None,*,at=None):
+    """Try known HUD geometry at several UI scales; reject ambiguous readings.
+    Early stop on empty crops, full verification before choosing a region.
+    """
+    times=_sample_times(media,at);presets=list(_left_presets())
+    for j,roi in enumerate(presets):
+        readings=[]
+        for i,t in enumerate(times):
             core.check_cancel(stop)
-            v=read_roi_at(media,roi,min(max(0,media.duration-.1),media.duration*f),stop)
-            if v is not None:values.append(v)
-            progress((i+1)/6,"Проверка K/D/A слева сверху")
-            if len(values)>=3 and all(all(b>=a for a,b in zip(u,v)) for u,v in zip(values,values[1:])):
-                # Ensure later frames are sampled too, to avoid choosing a narrow
-                # crop solely from early single-digit counters.
-                if i>=4:return roi
-        if len(values)>=3 and all(all(b>=a for a,b in zip(u,v)) for u,v in zip(values,values[1:])):return roi
+            v=read_roi_at(media,roi,t,stop)
+            readings.append((t,v))
+            progress((j+(i+1)/len(times))/len(presets),f"Автопоиск K/D/A • область {j+1}/{len(presets)} • кадр {i+1}")
+            # Early reject new geometry when none of the first three probes
+            # read; original presets still sample across the recording.
+            if (j>=2 or (at is not None and float(at)>0)) and i>=2 and not any(v is not None for _,v in readings):break
+            if i>=4 and _consistent([v for _,v in sorted(readings)]):return roi
+        if _consistent([v for _,v in sorted(readings)]):return roi
     return None
 
 def scan(media,roi,stop=None,progress=lambda p,s:None,*,step=1.0,ocr=None,gpu=False,log=lambda s:None):
@@ -326,7 +361,7 @@ def _tsv_candidates(tsv,width,height,region):
                 out.append((roi,values))
     return out
 
-def _discover_region(media,region,stop=None,progress=lambda p,s:None):
+def _discover_region(media,region,stop=None,progress=lambda p,s:None,*,at=None):
     """Experimental automatic HUD localization. Require the same unique location
     on >=3 widely separated frames with plausible monotonic readings.
     If no unique candidate, return None and ask for a calibrated rectangle.
@@ -334,7 +369,7 @@ def _discover_region(media,region,stop=None,progress=lambda p,s:None):
     import tempfile
     from pathlib import Path
     exe=core.binary("tesseract")
-    times=sorted(set(round(media.duration*f,2) for f in (.10,.25,.42,.60,.78)))
+    times=sorted(set(_sample_times(media,at)))
     x,y,w,h=_pixels(media,region);ow=max(800,min(1600,w*2));oh=max(1,round(h*ow/w))
     from . import hudlocator
     frames=[];has_numpy=hudlocator.available()
@@ -360,7 +395,7 @@ def _discover_region(media,region,stop=None,progress=lambda p,s:None):
     viable=[]
     for roi,vals in clusters:
         ordered=[vals[j] for j in sorted(vals)]
-        if len(ordered)>=3 and all(all(b>=a for a,b in zip(u,v)) for u,v in zip(ordered,ordered[1:])):
+        if _consistent(ordered):
             try:viable.append(validate_roi(roi))
             except ValueError:pass
     if len(viable)==1:
@@ -377,16 +412,16 @@ def _discover_region(media,region,stop=None,progress=lambda p,s:None):
         return hudlocator.verify_candidates(frames,region,lambda p:_ocr_pgm(exe,p,stop),stop,lambda p,s:progress(.70+.30*p,s))
     return None
 
-def discover(media,stop=None,progress=lambda p,s:None):
+def discover(media,stop=None,progress=lambda p,s:None,*,at=None):
     """Try the current left HUD before generalized searches on both sides."""
-    roi=_verified_left(media,stop,lambda p,s:progress(p*.25,s))
+    roi=_verified_left(media,stop,lambda p,s:progress(p*.45,s),at=at)
     if roi is not None:
         progress(1,"K/D/A найден слева сверху")
         return roi
     # Wider left search handles modified HUD scaling, while keeping legacy right HUD.
-    found=_discover_region(media,(0.,.025,.22,.115),stop,lambda p,s:progress(.25+.35*p,s))
+    found=_discover_region(media,(0.,.025,.22,.115),stop,lambda p,s:progress(.45+.30*p,s),at=at)
     if found is not None:return found
-    return _discover_region(media,(.48,0,.52,.25),stop,lambda p,s:progress(.60+.40*p,s))
+    return _discover_region(media,(.48,0,.52,.25),stop,lambda p,s:progress(.75+.25*p,s),at=at)
 
 def validate_profile(media,roi,stop=None):
     """Use the same preprocessing for profile validation as the actual scan."""
@@ -394,7 +429,7 @@ def validate_profile(media,roi,stop=None):
     for f in (.15,.45,.75):
         value=read_roi_at(media,roi,media.duration*f,stop)
         if value is not None:vals.append(value)
-    return len(vals)>=2 and all(all(y>=x for x,y in zip(a,b)) for a,b in zip(vals,vals[1:]))
+    return _consistent(vals,minimum=2)
 
 def raw_match_times(data,player):
     players=data.get("players",[])

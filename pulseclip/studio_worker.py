@@ -128,7 +128,7 @@ def execute(job,stop,progress,log):
         return base64.b64encode(data).decode("ascii")
     if kind=="kda_check":
         roi=job.get("roi")
-        if roi is None:roi=playerkills.discover(m,stop,lambda p,s:progress(p*.5,s))
+        if roi is None:roi=playerkills.discover(m,stop,lambda p,s:progress(p*.5,s),at=job.get("time"))
         if roi is None:return {"ok":False,"samples":[],"readable":0,"gpu":False,"roi":None,"note":"K/D/A не найден. Выберите на кадре только три числа в строке У/С/П."}
         check=playerkills.preflight(m,roi,stop,lambda p,s:progress(.5+.5*p,s),at=job.get("time"),quick=bool(job.get("quick",False)))
         return {**check,"roi":roi}
@@ -188,7 +188,7 @@ def execute(job,stop,progress,log):
                 progress(.02,"Автосинхронизация журнала по личным убийствам")
                 if roi is None and job.get("profile_roi"):
                     if playerkills.validate_profile(m,job["profile_roi"],stop):roi=job["profile_roi"]
-                if roi is None:roi=playerkills.discover(m,stop,lambda p,s:progress(p*.1,s))
+                if roi is None:roi=playerkills.discover(m,stop,lambda p,s:progress(p*.1,s),at=job.get("check_time"))
                 if roi is None:raise ValueError("Для автосинхронизации нужен читаемый K/D/A. Выделите область или укажите смещение вручную.")
                 check=playerkills.preflight(m,roi,stop,lambda p,s:progress(.1+.08*p,s),at=job.get("check_time"),gpu=gpu)
                 log(check["note"])
@@ -206,9 +206,9 @@ def execute(job,stop,progress,log):
                     progress(.02,"Проверка сохранённой области K/D/A")
                     if playerkills.validate_profile(m,job["profile_roi"],stop):roi=job["profile_roi"];profile_used=True;log("Область K/D/A подтверждена по сохранённому профилю")
                 if roi is None:
-                    roi=playerkills.discover(m,stop,lambda p,s:progress(p*.09,s))
+                    roi=playerkills.discover(m,stop,lambda p,s:progress(p*.09,s),at=job.get("check_time"))
                 if roi is None:raise core.MediaError("Строка K/D/A не найдена однозначно. Выделите её на кадре вручную.")
-                key=["player-kda-v7",list(roi),step]
+                key=["player-kda-v8",list(roi),step]
                 saved=cache.get(key) if cache else None
                 if isinstance(saved,dict) and "events" in saved and "stats" in saved:
                     events=[playerkills.Kill(**e) for e in saved["events"]];stats=saved["stats"];log("K/D/A: данные из кэша")
@@ -221,10 +221,13 @@ def execute(job,stop,progress,log):
                 log(f"K/D/A: прочитано {stats['readable']} из {stats['frames']} кадров, событий {len(events)}, сбросов {stats['resets']}")
                 if not events:fallback="OCR не обнаружил устойчивых увеличений счётчика K/D/A."
                 readable=stats["readable"]/max(1,stats["frames"])
-                if readable<.40:fallback="K/D/A читается ненадёжно. Выделите только цифры счётчика.";events=[]
+                if readable<.40:
+                    fallback="K/D/A читается ненадёжно. Выберите кадр матча и запустите автопоиск K/D/A либо выделите три числа.";events=[]
+                    if job.get("roi") is None:roi=None
                 elif readable<.75:fallback=f"Низкая читаемость HUD ({readable:.0%}); возможны пропуски. Проверьте выделенную область."
             except (core.MediaError,OSError,ValueError) as e:
                 fallback=str(e);log(fallback)
+                if job.get("roi") is None:roi=None
         clips=playerkills.build_clips(events,m.duration,before=before,after=after,merge_gap=merge_gap,max_span=context_limit)
         if mode in ("voice_hybrid","reactions","hybrid","smart"):
             try:
