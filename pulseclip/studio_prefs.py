@@ -5,7 +5,7 @@ from pathlib import Path
 from . import storage, playerkills
 DEFAULTS={"output":str(Path.home()/"Videos"/"PulseClip"),"watch":"","mode":"ocr","layout":"fit",
           "nvenc":True,"gpu_decode":True,"speech":False,"speech_device":"cpu","speech_model":"small","subtitles":False,"before":22,"after":18,
-          "merge_gap":24,"step":1.0,"quality":"balanced","extra_limit":8,"auto_watch":False,"roi_profiles":{},"personalize":True,"caption_style":"classic","caption_position":"bottom","caption_words":True,"srt":False,"update_folder":"","update_feed":"","auto_updates":True,"game_gain":75,"mic_gain":100,"audio_profile":"off","fade":False,"neural_audio":False,"neural_device":"auto","reaction_sensitivity":"balanced","game_profile":"dota"}
+          "merge_gap":24,"step":1.0,"quality":"balanced","extra_limit":8,"auto_watch":False,"roi_profiles":{},"personalize":True,"caption_style":"classic","caption_position":"bottom","caption_words":True,"srt":False,"update_folder":"","update_feed":"","auto_updates":True,"game_gain":75,"mic_gain":100,"audio_profile":"off","fade":False,"neural_audio":False,"neural_device":"auto","reaction_sensitivity":"balanced","reaction_limit":20,"game_profile":"dota"}
 def validate(data):
     result={**DEFAULTS,"roi_profiles":{}}
     if not isinstance(data,dict):return result
@@ -22,7 +22,7 @@ def validate(data):
             if v in values:result[k]=v
         except TypeError:pass
     if result["mode"]=="match":result["mode"]="ocr"
-    for k,lo,hi in (("before",5,60),("after",5,60),("merge_gap",5,45),("extra_limit",0,20),("game_gain",0,200),("mic_gain",0,200)):
+    for k,lo,hi in (("before",5,60),("after",5,60),("merge_gap",5,45),("extra_limit",0,20),("reaction_limit",5,60),("game_gain",0,200),("mic_gain",0,200)):
         v=data.get(k)
         if type(v) is int and lo<=v<=hi:result[k]=v
     profiles=data.get("roi_profiles")
