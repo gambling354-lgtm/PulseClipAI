@@ -46,6 +46,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Voice reaction tests failed' }
           python -m unittest discover -s tests -p "test_v32.py" -v
           if ($LASTEXITCODE -ne 0) { throw 'Voice and player regression tests failed' }
+          python -m unittest discover -s tests -p "test_v36_ast_resume.py" -v
+          if ($LASTEXITCODE -ne 0) { throw 'AST incremental recovery tests failed' }
           python -m unittest discover -s tests -p "test_v36_resume.py" -v
           if ($LASTEXITCODE -ne 0) { throw 'Interrupted OCR recovery tests failed' }
           python -m unittest discover -s tests -p "test_v36_kda.py" -v
