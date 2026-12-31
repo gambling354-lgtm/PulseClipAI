@@ -324,11 +324,17 @@ class Studio(StudioTools):
         if not data.get("ocr"):self.kda_text.set("OCR не установлен")
         self.log("Система: "+str(data))
     def settings_dialog(self):
-        win=tk.Toplevel(self.root);win.title("Настройки PulseClip AI");win.configure(bg=PANEL);win.geometry("590x810");win.transient(self.root);win.grab_set()
-        p=ttk.Frame(win,padding=18);p.pack(fill="both",expand=True)
+        win=tk.Toplevel(self.root);win.title("Настройки PulseClip AI");win.configure(bg=PANEL);win.geometry("630x885");win.minsize(570,550);win.transient(self.root);win.grab_set()
+        frame=ttk.Frame(win);frame.pack(fill="both",expand=True)
+        canvas=tk.Canvas(frame,bg=PANEL,highlightthickness=0);canvas.pack(side="left",fill="both",expand=True)
+        bar=ttk.Scrollbar(frame,orient="vertical",command=canvas.yview);bar.pack(side="right",fill="y")
+        canvas.configure(yscrollcommand=bar.set)
+        p=ttk.Frame(canvas,padding=18);window=canvas.create_window(0,0,anchor="nw",window=p)
+        p.bind("<Configure>",lambda e:canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>",lambda e:canvas.itemconfigure(window,width=e.width))
         ttk.Label(p,text="Анализ и экспорт",style="Title.TLabel").pack(anchor="w",pady=(0,12))
         vars={}
-        for key,label,values in (("before","Запас до убийства (сек)",[10,15,22,30,45,60]),("after","Запас после убийства (сек)",[10,18,25,30,45,60]),("merge_gap","Объединить убийства при паузе (сек)",[10,16,24,30,45]),("step","Шаг OCR (сек)",[.5,1.0,2.0]),("extra_limit","Доп. кандидатов в гибридном режиме",[0,3,5,8,12,20]),("quality","Качество кодирования",["fast","balanced","high"]),("speech_device","Устройство речи (опционально)",["cpu","cuda"]),("speech_model","Модель речи Whisper",["tiny","base","small","medium"]),("game_profile","Профиль игры (generic = без Dota HUD)",["dota","generic"]),("neural_device","Устройство аудиомодели",["auto","cpu","cuda"])):
+        for key,label,values in (("before","Запас до убийства (сек)",[10,15,22,30,45,60]),("after","Запас после убийства (сек)",[10,18,25,30,45,60]),("merge_gap","Объединить убийства при паузе (сек)",[10,16,24,30,45]),("step","Шаг OCR (сек)",[.5,1.0,2.0]),("extra_limit","Доп. кандидатов в гибридном режиме",[0,3,5,8,12,20]),("quality","Качество кодирования",["fast","balanced","high"]),("speech_device","Устройство речи (опционально)",["cpu","cuda"]),("speech_model","Модель речи Whisper",["tiny","base","small","medium"]),("game_profile","Профиль игры (generic = без Dota HUD)",["dota","generic"]),("neural_device","Устройство аудиомодели",["auto","cpu","cuda"]),("reaction_sensitivity","Чувствительность реакций",["strict","balanced","sensitive"])):
             line=ttk.Frame(p);line.pack(fill="x",pady=4);ttk.Label(line,text=label).pack(side="left")
             var=tk.StringVar(value=str(self.prefs[key]));vars[key]=var
             ttk.Combobox(line,textvariable=var,values=[str(x) for x in values],state="readonly",width=14).pack(side="right")
@@ -341,12 +347,26 @@ class Studio(StudioTools):
         row=ttk.Frame(p);row.pack(fill="x")
         ttk.Button(row,text="Оценки ИИ",command=lambda:(win.destroy(),self.preference_dialog())).pack(side="left")
         ttk.Button(row,text="Обновление",command=lambda:(win.destroy(),self.update_dialog())).pack(side="left",padx=5)
+        ttk.Button(row,text="Установить AST…",command=self.install_audio_model).pack(side="left",padx=5)
         ttk.Label(p,text="OCR 0,5 с — выше детализация; 2 с — быстрее. Для игр OBS 1080p60 рекомендуется 1 с.",wraplength=510,style="Muted.TLabel").pack(anchor="w",pady=6)
         ttk.Label(p,text="GPU: "+self.gpu_text.get()+"  •  OCR: "+("готов" if self.hardware.get("ocr") else "проверьте установку"),wraplength=510).pack(anchor="w",pady=6)
         def save():
-            for k,v in vars.items():self.prefs[k]=float(v.get()) if k=="step" else v.get() if k in ("quality","speech_device","speech_model","game_profile","neural_device") else int(v.get())
+            for k,v in vars.items():self.prefs[k]=float(v.get()) if k=="step" else v.get() if k in ("quality","speech_device","speech_model","game_profile","neural_device","reaction_sensitivity") else int(v.get())
             self.prefs["neural_audio"]=neural.get();self.prefs["gpu_decode"]=gpu.get();self.prefs["auto_watch"]=autowatch.get();self.prefs["personalize"]=learn.get();self.snapshot_prefs();win.destroy()
         ttk.Button(p,text="Сохранить настройки",command=save,style="Accent.TButton").pack(anchor="e",pady=10)
+    def install_audio_model(self):
+        if os.name!="nt":
+            messagebox.showinfo("AST","Установщик AST предназначен для Windows.");return
+        root=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parent.parent))
+        script=root/"installer"/"install_audio_model.ps1"
+        if not script.is_file():
+            messagebox.showerror("AST","Файл установки AST отсутствует. Обновите PulseClip AI.");return
+        if not messagebox.askyesno("Локальная аудиомодель","Установка бесплатна, но загрузит несколько ГБ зависимостей. Для RTX 50 выберите CUDA 12.8 в консоли. После установки включите AST в настройках. Продолжить?"):return
+        try:
+            system=Path(os.environ.get("SystemRoot",r"C:\Windows"))
+            powershell=system/"System32"/"WindowsPowerShell"/"v1.0"/"powershell.exe"
+            subprocess.Popen([str(powershell),"-NoProfile","-NoExit","-ExecutionPolicy","Bypass","-File",str(script)],creationflags=subprocess.CREATE_NEW_CONSOLE)
+        except OSError as e:messagebox.showerror("AST",str(e))
     def gsi_dialog(self):
         from . import gsi, gsi_obs
         win=tk.Toplevel(self.root);win.title("Dota GSI • синхронизация OBS");win.geometry("640x500");win.configure(bg=PANEL);win.transient(self.root)
