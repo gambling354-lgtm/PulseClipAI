@@ -98,6 +98,14 @@ class VoiceTests(unittest.TestCase):
             strict=vr.scan(Media(),0,None,lambda p:None,cache,sensitivity="strict")
             self.assertEqual(strict,[])
             self.assertEqual(decode.call_count,1)
+    def test_independent_reaction_budget(self):
+        self.assertEqual(studio_prefs.validate({"reaction_limit":40,"extra_limit":0})["reaction_limit"],40)
+        self.assertEqual(studio_prefs.validate({"reaction_limit":999})["reaction_limit"],20)
+        kill=core.Clip(0,20,99,["KDA"],score_details={"player_kills":1})
+        candidates=[core.Clip(t-5,t+5,80,["mic","reaction"],anchor=t,score_details={"voice_reaction":True,"voice_start":t-.5,"voice_end":t+.5}) for t in range(40,400,20)]
+        result=vr.merge([kill],candidates,10)
+        self.assertEqual(len(result),11)
+        self.assertIs(result[0],kill)
     def test_long_features(self):
         z=rows(36000)
         for t in range(120,35000,1200):
