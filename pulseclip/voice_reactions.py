@@ -4,7 +4,7 @@
 Mixed game audio may contain music/SFX and cannot identify the speaker.
 """
 from __future__ import annotations
-import math
+from bisect import bisect_left, bisect_right
 import numpy as np
 from . import core, reactions
 
@@ -27,16 +27,35 @@ def features(pcm):
     mid=spec[:,64:640].sum(axis=1)/total
     return np.column_stack((db,harmonic,pitch,mid))
 
-def detect(rows,duration,*,mixed=False):
+SENSITIVITY={"strict":4.5,"balanced":3.0,"sensitive":1.5}
+
+def _context(voice,lo,hi,duration):
+    """Expand to adjacent speech-like runs, bounded to avoid whole conversations."""
+    a,b=lo,hi
+    pts=np.flatnonzero(voice[max(0,lo-100):min(len(voice),hi+120)])+max(0,lo-100)
+    for t in reversed(pts[pts<lo]):
+        if a-t>14:break
+        a=int(t)
+    for t in pts[pts>=hi]:
+        if t-b>14:break
+        b=int(t)+1
+    return max(0,a/10-2),min(duration,b/10+3)
+
+def detect(rows,duration,*,mixed=False,sensitivity="balanced"):
     if not len(rows):return []
     z=np.asarray(rows); db,hz,f0,mid=z.T
     voice=(db>-47)&(hz>.36)&(mid>.055)
-    if not voice.any():return []
-    baseline=float(np.percentile(db[voice],45))
-    # Cap the baseline for brief loud-only recordings. Require more evidence
-    # from mixed game sound, where spell effects and music can mimic voice.
-    cutoff=max(-39,min(-18,baseline+(5 if mixed else 3)))
+    # Relative levels remain useful when OBS normalizes the mic.
+    baseline=float(np.percentile(db[voice],45)) if voice.any() else -43.
+    offset=SENSITIVITY.get(sensitivity,3.)+(2 if mixed else 0)
+    cutoff=max(-41,min(-18,baseline+offset))
     active=voice & (db>=cutoff)
+    # A second, mic-only route for noisy / partially unvoiced bursts.
+    # Require temporally alternating energy and spectral concentration;
+    # stationary noise and isolated impacts are not emotional evidence.
+    rough=(db>=max(-36,min(-17,baseline+6)))&(hz>.10)&(mid>.16)&~voice
+    if not mixed and sensitivity!="strict":
+        active|=rough
     idx=np.flatnonzero(active)
     groups=np.split(idx,np.where(np.diff(idx)>7)[0]+1)
     hits=[]
@@ -44,25 +63,60 @@ def detect(rows,duration,*,mixed=False):
         if len(group)<(7 if mixed else 4):continue
         a,b=int(group[0]),int(group[-1])+1
         if b-a<6 or len(group)/(b-a)<.33:continue
-        # Long passages are broken into reviewable sections, not one huge clip.
         for lo in range(a,b,100):
             hi=min(b,lo+100); g=group[(group>=lo)&(group<hi)]
             if len(g)<(7 if mixed else 4):continue
             local=db[lo:hi]; peaks=g[np.r_[True,np.diff(g)>1]]
-            pulse=len(peaks)>=3 and 0.15<=float(np.median(np.diff(peaks)))/10<=.65
-            variation=float(np.percentile(f0[g],90)-np.percentile(f0[g],10))
+            pulse=len(peaks)>=3 and .15<=float(np.median(np.diff(peaks)))/10<=.65
+            voiced=g[voice[g]]
+            variation=float(np.ptp(np.percentile(f0[voiced],[10,90]))) if len(voiced)>1 else 0.
             contrast=float(np.percentile(db[g],75)-baseline)
-            if mixed and not pulse and (variation<23 or contrast<5):continue
-            if not pulse and contrast<2.5 and variation<25:continue
+            rough_only=len(voiced)<4
+            if rough_only:
+                if mixed or not pulse or np.ptp(local)<8:continue
+            else:
+                if mixed and not pulse and (variation<23 or contrast<5):continue
+                if not pulse and contrast<2.5 and variation<25:continue
+                # A continuous steady loud tone without earlier quieter
+                # voice is not sufficient evidence for a reaction.
+                if not pulse and variation<10 and np.ptp(local)<2 and np.sum(voice[:lo])<5:continue
             weight=min(.92,.48+.016*max(0,contrast)+.0015*min(100,variation)+(.13 if pulse else 0))
+            if rough_only:weight=min(.70,weight)
             at=int(g[np.argmax(db[g])])
+            ca,cb=_context(voice|rough,lo,hi,duration)
             hits.append(dict(start=lo/10,end=min(duration,hi/10),time=min(duration-.001,(at+.5)/10),
-                             strength=round(weight,3),label="Смехоподобный ритм" if pulse else "Экспрессивная реплика",
+                             context_start=ca,context_end=cb,
+                             strength=round(weight,3),label="Шумноподобная голосовая реакция" if rough_only else "Смехоподобный ритм" if pulse else "Экспрессивная реплика",
                              evidence="acoustic",contrast=round(contrast,1)))
     return hits
 
-def scan(media,track,stop,progress,cache=None,mixed=False):
-    key=["voice-reaction-v1",track,bool(mixed)]
+def fuse_hits(hits):
+    """Fuse corroborating hits by anchor proximity, not their padded video windows."""
+    groups=[]
+    for h in sorted(hits,key=lambda h:h["time"]):
+        if groups and h["time"]-groups[-1][0]["time"]<=3:
+            groups[-1].append(h)
+        else:groups.append([h])
+    out=[]
+    for group in groups:
+        best=max(group,key=lambda h:(h["evidence"]=="ast",h["strength"]))
+        narrower=[h for h in group if h["evidence"]!="ast"] or group
+        a=min(h["start"] for h in narrower);b=max(h["end"] for h in narrower)
+        out.append({**best,"start":a,"end":b,"time":max(a,min(b,best["time"])),
+                    "context_start":min(h.get("context_start",h.get("setup_start",h["start"])) for h in group),
+                    "context_end":max(h.get("context_end",h["end"]) for h in group),
+                    "strength":max(h["strength"] for h in group),
+                    "evidences":sorted({h["evidence"] for h in group}),
+                    "labels":list(dict.fromkeys(h["label"] for h in group))})
+    return out
+
+def clip_bounds(h,duration):
+    a=max(0,min(h["start"]-8,h.get("context_start",h["start"])))
+    b=min(duration,max(h["end"]+9,h.get("context_end",h["end"])))
+    return a,b
+
+def scan(media,track,stop,progress,cache=None,mixed=False,sensitivity="balanced"):
+    key=["voice-reaction-v2",track,bool(mixed),sensitivity]
     prior=cache.get(key) if cache else None
     if isinstance(prior,list):progress(1);return prior
     args=core.ffmpeg("-i",media.path,"-map",f"0:a:{track}","-vn","-sn","-dn","-ac","1","-af",
@@ -75,7 +129,7 @@ def scan(media,track,stop,progress,cache=None,mixed=False):
         if len(x):rows.append(features(x));n+=len(x)
         progress(min(1,n/RATE/media.duration))
     if not rows:raise core.MediaError("Пустая аудиодорожка")
-    result=detect(np.concatenate(rows),media.duration,mixed=mixed)
+    result=detect(np.concatenate(rows),media.duration,mixed=mixed,sensitivity=sensitivity)
     if cache:cache.put(key,result)
     progress(1);return result
 
@@ -89,7 +143,7 @@ def analyze(media,game,mic,stop,progress,log,cache,prefs,speech=False,device="cp
     for i,(track,mixed,role) in enumerate(tracks):
         core.check_cancel(stop)
         def stage(p,label):progress((i+p)/len(tracks),f"{role}: {label}")
-        try: hits=scan(media,track,stop,lambda p:stage(p*(.35 if prefs.get("neural_audio") else .45 if speech else 1),"голосовые признаки"),cache,mixed)
+        try: hits=scan(media,track,stop,lambda p:stage(p*(.35 if prefs.get("neural_audio") else .45 if speech else 1),"голосовые признаки"),cache,mixed,prefs.get("reaction_sensitivity","balanced"))
         except (core.MediaError,OSError,ValueError) as e:
             log(f"{role}: {e}");hits=[]
         if prefs.get("neural_audio"):
@@ -99,6 +153,7 @@ def analyze(media,game,mic,stop,progress,log,cache,prefs,speech=False,device="cp
                 hits.extend(neural)
             except (core.MediaError,OSError,ValueError,KeyError,TypeError) as e:
                 log(f"{role}: AST недоступен: {e}")
+        rows=[]
         if speech:
             try:
                 key=["speech",track,prefs["speech_model"],"auto","timeline-v3-confidence"]
@@ -109,17 +164,24 @@ def analyze(media,game,mic,stop,progress,log,cache,prefs,speech=False,device="cp
                 rows=reactions.sanitize_segments(rows,media.duration)
                 for h in reactions.candidates(rows,[],media.duration):
                     hits.append({**h,"evidence":"phrase"})
-            except (core.MediaError,OSError,ValueError,TypeError) as e:log(f"{role}: распознавание речи недоступно: {e}")
+            except (core.MediaError,OSError,ValueError,TypeError) as e:
+                rows=[];log(f"{role}: распознавание речи недоступно: {e}")
+        hits=fuse_hits(hits)
+        rows=[seg for seg in rows if reactions.trusted(seg) and seg["end"]-seg["start"]<=18]
+        starts=[seg["start"] for seg in rows]
         for h in hits:
             if h["start"]>=media.duration or h["end"]<=h["start"]:continue
-            a=max(0,min(h["start"],h.get("setup_start",h["start"]))-8)
-            b=min(media.duration,h["end"]+9)
+            a,b=clip_bounds(h,media.duration)
+            # Include nearby utterances without cascading through long dialogue.
+            for seg in rows[bisect_left(starts,h["start"]-26):bisect_right(starts,h["end"]+8)]:
+                if seg["end"]>=h["start"]-8:
+                    a=max(0,min(a,seg["start"]-.5));b=min(media.duration,max(b,seg["end"]+1))
             if b-a<.25:continue
             strength=h["strength"]
             candidates.append(core.Clip(a,b,round(48+48*strength)-(5 if mixed else 0),
                 [role, h["label"], "Признаки голоса и динамики" if h["evidence"]=="acoustic" else "Нейросеть AudioSet AST: акустический класс, не эмоция" if h["evidence"]=="ast" else "Распознанная фраза"],
                 category="Кандидат • "+h["label"],anchor=h["time"],
-                score_details={"voice_reaction":True,"voice_role":role,"voice_start":h["start"],"voice_end":h["end"],"voice_evidence":h["evidence"]}))
+                score_details={"voice_reaction":True,"voice_role":role,"voice_start":h["start"],"voice_end":h["end"],"voice_evidence":h["evidence"],"voice_evidences":h["evidences"],"voice_labels":h["labels"]}))
         stage(1,"готово")
         log(f"{role}: {len(hits)} голосовых кандидатов")
     return candidates
@@ -129,11 +191,26 @@ def merge(exact,guesses,limit=12):
     chosen=list(exact);added=0
     for c in sorted(guesses,key=lambda x:(-x.score,x.start)):
         a,b=c.score_details["voice_start"],c.score_details["voice_end"]
-        covered=next((p for p in chosen if p.start<=a and p.end>=b),None)
+        covered=next((p for p in exact if p.start<=a and p.end>=b),None)
         if covered is not None:
             reason=c.reasons[0]+": "+c.reasons[1]
             if reason not in covered.reasons:covered.reasons.insert(0,reason)
             covered.score_details["has_voice_reaction"]=True
+            evidence=covered.score_details.setdefault("voice_sources",[])
+            role=c.score_details.get("voice_role",c.reasons[0])
+            if role not in evidence:evidence.append(role)
+            continue
+        duplicate=next((p for p in chosen if p.score_details.get("voice_reaction") and
+                        p.anchor is not None and c.anchor is not None and abs(p.anchor-c.anchor)<=2.0),None)
+        if duplicate is not None:
+            duplicate.start=min(duplicate.start,c.start);duplicate.end=max(duplicate.end,c.end)
+            duplicate.score_details["voice_start"]=min(duplicate.score_details["voice_start"],a)
+            duplicate.score_details["voice_end"]=max(duplicate.score_details["voice_end"],b)
+            roles=duplicate.score_details.setdefault("voice_sources",[duplicate.score_details.get("voice_role",duplicate.reasons[0])])
+            role=c.score_details.get("voice_role",c.reasons[0])
+            if role not in roles:roles.append(role)
+            for reason in c.reasons:
+                if reason not in duplicate.reasons:duplicate.reasons.append(reason)
             continue
         if added>=limit:continue
         # Preserve event itself, allow contextual overlap when necessary.
