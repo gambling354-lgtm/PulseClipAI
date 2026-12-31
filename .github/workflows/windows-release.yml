@@ -1,5 +1,5 @@
 name: PulseClip Windows x64
-# Windows portability: retry full validation after fixing path normalization and UTF-8 tests.
+# Windows portability: validate checkpoint recovery and deterministic oversized-request rejection.
 on:
   push:
     branches: [main, develop/gsi-v036]
