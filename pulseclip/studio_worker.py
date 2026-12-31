@@ -16,6 +16,19 @@ def local_history():
 
 def local_profile():return studio_pro.profile(local_history())
 
+KDA_ROI_KEY=["player-kda-v10-confirmed-auto-roi"]
+
+def _cached_roi(cache):
+    if cache is None:return None
+    try:return list(playerkills.validate_roi(cache.get(KDA_ROI_KEY)))
+    except (ValueError,TypeError):return None
+
+def _save_kda(cache,roi,step,events,stats):
+    if cache is None:return
+    key=["player-kda-v10",list(roi),step]
+    if cache.put(key,{"events":[asdict(e) for e in events],"stats":stats}):
+        playerkills.discard_checkpoints(cache,roi,step)
+
 def execute(job,stop,progress,log):
     from . import studio_batch, mix_preview, gsi
 
@@ -182,10 +195,20 @@ def execute(job,stop,progress,log):
             try:source_tracks.save(m,{"game":job["game"],"mic":job["mic"],"audio":job["game"] if job["game"] is not None else job["mic"]},identity)
             except (OSError,ValueError) as e:log("Выбор дорожек не сохранён: "+str(e))
         cache=FeatureCache(storage.ROOT/"cache",m.path) if job.get("cache",True) else None
+        fresh_kda=bool(job.get("fresh_kda")) and mode in ("auto","ocr","hybrid","voice_hybrid","smart","match")
+        if fresh_kda and cache:
+            cache.delete(KDA_ROI_KEY);log("K/D/A: запрошен новый OCR без промежуточного кэша")
+        def cached_kda(region):
+            if cache is None:return None
+            key=["player-kda-v10",list(region),step]
+            if fresh_kda:
+                cache.delete(key);playerkills.discard_checkpoints(cache,region,step)
+                return None
+            return cache.get(key)
         # Prefer an exact, complete telemetry journal for normal kill modes.
         # Partial journals remain explicit opt-in; never combine unaligned duplicate kills.
         journal=gsi.load(storage.ROOT,identity,m.duration) if mode in ("auto","ocr","hybrid","voice_hybrid","smart","gsi") else None
-        used_gsi=bool(journal and (journal["complete"] or mode=="gsi"))
+        used_gsi=bool(journal and (journal["complete"] or mode=="gsi") and not fresh_kda)
         exact_source="Dota GSI + OBS" if used_gsi else "K/D/A"
         if mode=="gsi" and not used_gsi:
             raise ValueError("Для этой записи нет синхронизированного журнала GSI. Используйте K/D/A или запишите следующий матч с подключением GSI/OBS.")
@@ -196,14 +219,21 @@ def execute(job,stop,progress,log):
             offset=job.get("offset")
             if offset is None:
                 progress(.02,"Автосинхронизация журнала по личным убийствам")
+                if roi is None:roi=_cached_roi(cache)
                 if roi is None and job.get("profile_roi"):
                     if playerkills.validate_profile(m,job["profile_roi"],stop):roi=job["profile_roi"]
                 if roi is None:roi=playerkills.discover(m,stop,lambda p,s:progress(p*.1,s),at=job.get("check_time"))
                 if roi is None:raise ValueError("Для автосинхронизации нужен читаемый K/D/A. Выделите область или укажите смещение вручную.")
-                check=playerkills.preflight(m,roi,stop,lambda p,s:progress(.1+.08*p,s),at=job.get("check_time"),gpu=gpu)
-                log(check["note"])
-                if not check["ok"]:raise ValueError(check["note"]+" Укажите смещение матча вручную.")
-                found,stats=playerkills.scan(m,roi,stop,lambda p,s:progress(.18+.72*p,s),step=step,gpu=check["gpu"],log=log)
+                saved=cached_kda(roi)
+                if isinstance(saved,dict) and "events" in saved and "stats" in saved:
+                    found=[playerkills.Kill(**e) for e in saved["events"]];stats=saved["stats"];log("K/D/A: данные из кэша")
+                else:
+                    check=playerkills.preflight(m,roi,stop,lambda p,s:progress(.1+.08*p,s),at=job.get("check_time"),gpu=gpu)
+                    log(check["note"])
+                    if not check["ok"]:raise ValueError(check["note"]+" Укажите смещение матча вручную.")
+                    if cache and job.get("roi") is None:cache.put(KDA_ROI_KEY,list(roi))
+                    found,stats=playerkills.scan(m,roi,stop,lambda p,s:progress(.18+.72*p,s),step=step,gpu=check["gpu"],log=log,checkpoint=cache)
+                    _save_kda(cache,roi,step,found,stats)
                 sync=playerkills.align_offset(playerkills.raw_match_times(job["match"],job["player"]),found)
                 if sync is None:raise ValueError("Не удалось однозначно синхронизировать минимум три убийства. Укажите смещение 0:00 матча вручную.")
                 offset=sync["offset"];fallback=f"Автосмещение {offset:.1f} с, совпало {sync['matched']}/{sync['observed']} событий, погрешность до {sync['max_residual']:.1f} с. Проверьте паузы и границы.";log(fallback)
@@ -212,29 +242,36 @@ def execute(job,stop,progress,log):
         elif mode in ("auto","ocr","hybrid","voice_hybrid","smart"):
             source="OCR K/D/A"
             try:
+                if roi is None:
+                    roi=_cached_roi(cache)
+                    if roi is not None:log("K/D/A: область этой записи из промежуточного кэша")
                 if roi is None and job.get("profile_roi"):
                     progress(.02,"Проверка сохранённой области K/D/A")
                     if playerkills.validate_profile(m,job["profile_roi"],stop):roi=job["profile_roi"];profile_used=True;log("Область K/D/A подтверждена по сохранённому профилю")
                 if roi is None:
                     roi=playerkills.discover(m,stop,lambda p,s:progress(p*.09,s),at=job.get("check_time"))
                 if roi is None:raise core.MediaError("Строка K/D/A не найдена однозначно. Выделите её на кадре вручную.")
-                key=["player-kda-v10",list(roi),step]
-                saved=cache.get(key) if cache else None
+                saved=cached_kda(roi)
                 if isinstance(saved,dict) and "events" in saved and "stats" in saved:
                     events=[playerkills.Kill(**e) for e in saved["events"]];stats=saved["stats"];log("K/D/A: данные из кэша")
                 else:
                     check=playerkills.preflight(m,roi,stop,lambda p,s:progress(.09+.08*p,s),at=job.get("check_time"),gpu=gpu)
                     log(check["note"])
-                    if not check["ok"]:raise core.MediaError(check["note"])
-                    events,stats=playerkills.scan(m,roi,stop,lambda p,s:progress(.17+(ocr_end-.17)*p,s),step=step,gpu=check["gpu"],log=log)
-                    if cache:cache.put(key,{"events":[asdict(e) for e in events],"stats":stats})
+                    if not check["ok"]:
+                        if cache and job.get("roi") is None:cache.delete(KDA_ROI_KEY)
+                        raise core.MediaError(check["note"])
+                    if cache and job.get("roi") is None:cache.put(KDA_ROI_KEY,list(roi))
+                    events,stats=playerkills.scan(m,roi,stop,lambda p,s:progress(.17+(ocr_end-.17)*p,s),step=step,gpu=check["gpu"],log=log,checkpoint=cache)
+                    _save_kda(cache,roi,step,events,stats)
                 log(f"K/D/A: прочитано {stats['readable']} из {stats['frames']} кадров, событий {len(events)}, сбросов {stats['resets']}")
                 if stats.get("aux_glitches",0):log(f"K/D/A: отброшено аномальных скачков D/A: {stats['aux_glitches']}")
                 if not events:fallback="OCR не обнаружил устойчивых увеличений счётчика K/D/A."
                 readable=stats["readable"]/max(1,stats["frames"])
                 if readable<.40:
                     fallback="K/D/A читается ненадёжно. Выберите кадр матча и запустите автопоиск K/D/A либо выделите три числа.";events=[]
-                    if job.get("roi") is None:roi=None
+                    if job.get("roi") is None:
+                        if cache:cache.delete(KDA_ROI_KEY)
+                        roi=None
                 elif readable<.75:fallback=f"Низкая читаемость HUD ({readable:.0%}); возможны пропуски. Проверьте выделенную область."
                 if stats.get("unlocalized_kills",0):
                     msg=f"K/D/A: ещё {stats['unlocalized_kills']} возможных убийств между плохо читаемыми кадрами; точное время неизвестно, клипы не созданы."
