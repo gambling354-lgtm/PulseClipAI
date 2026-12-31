@@ -332,12 +332,14 @@ class Studio(StudioTools):
         p=ttk.Frame(canvas,padding=18);window=canvas.create_window(0,0,anchor="nw",window=p)
         p.bind("<Configure>",lambda e:canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>",lambda e:canvas.itemconfigure(window,width=e.width))
+        win.bind("<MouseWheel>",lambda e:canvas.yview_scroll(-max(-3,min(3,int(e.delta/120))),"units"))
         ttk.Label(p,text="Анализ и экспорт",style="Title.TLabel").pack(anchor="w",pady=(0,12))
         vars={}
-        for key,label,values in (("before","Запас до убийства (сек)",[10,15,22,30,45,60]),("after","Запас после убийства (сек)",[10,18,25,30,45,60]),("merge_gap","Объединить убийства при паузе (сек)",[10,16,24,30,45]),("step","Шаг OCR (сек)",[.5,1.0,2.0]),("extra_limit","Доп. кандидатов в гибридном режиме",[0,3,5,8,12,20]),("quality","Качество кодирования",["fast","balanced","high"]),("speech_device","Устройство речи (опционально)",["cpu","cuda"]),("speech_model","Модель речи Whisper",["tiny","base","small","medium"]),("game_profile","Профиль игры (generic = без Dota HUD)",["dota","generic"]),("neural_device","Устройство аудиомодели",["auto","cpu","cuda"]),("reaction_sensitivity","Чувствительность реакций",["strict","balanced","sensitive"])):
+        sensitivity_names={"strict":"Строгая","balanced":"Средняя","sensitive":"Высокая"}
+        for key,label,values in (("before","Запас до убийства (сек)",[10,15,22,30,45,60]),("after","Запас после убийства (сек)",[10,18,25,30,45,60]),("merge_gap","Объединить убийства при паузе (сек)",[10,16,24,30,45]),("step","Шаг OCR (сек)",[.5,1.0,2.0]),("extra_limit","Доп. кандидатов в гибридном режиме",[0,3,5,8,12,20]),("quality","Качество кодирования",["fast","balanced","high"]),("speech_device","Устройство речи (опционально)",["cpu","cuda"]),("speech_model","Модель речи Whisper",["tiny","base","small","medium"]),("game_profile","Профиль игры (generic = без Dota HUD)",["dota","generic"]),("neural_device","Устройство аудиомодели",["auto","cpu","cuda"]),("reaction_sensitivity","Чувствительность реакций",["strict","balanced","sensitive"]),("reaction_limit","Максимум отдельных голосовых клипов",[5,10,20,30,40,60])):
             line=ttk.Frame(p);line.pack(fill="x",pady=4);ttk.Label(line,text=label).pack(side="left")
-            var=tk.StringVar(value=str(self.prefs[key]));vars[key]=var
-            ttk.Combobox(line,textvariable=var,values=[str(x) for x in values],state="readonly",width=14).pack(side="right")
+            var=tk.StringVar(value=sensitivity_names[self.prefs[key]] if key=="reaction_sensitivity" else str(self.prefs[key]));vars[key]=var
+            ttk.Combobox(line,textvariable=var,values=[sensitivity_names[x] if key=="reaction_sensitivity" else str(x) for x in values],state="readonly",width=14).pack(side="right")
         gpu=tk.BooleanVar(value=self.prefs["gpu_decode"]);autowatch=tk.BooleanVar(value=self.prefs["auto_watch"]);learn=tk.BooleanVar(value=self.prefs["personalize"]);neural=tk.BooleanVar(value=self.prefs["neural_audio"])
         ttk.Checkbutton(p,text="Пробовать NVDEC при анализе (CPU fallback)",variable=gpu).pack(anchor="w",pady=5)
         ttk.Checkbutton(p,text="Автоанализ готовой записи OBS, если редактор свободен",variable=autowatch).pack(anchor="w",pady=5)
@@ -351,9 +353,11 @@ class Studio(StudioTools):
         ttk.Label(p,text="OCR 0,5 с — выше детализация; 2 с — быстрее. Для игр OBS 1080p60 рекомендуется 1 с.",wraplength=510,style="Muted.TLabel").pack(anchor="w",pady=6)
         ttk.Label(p,text="GPU: "+self.gpu_text.get()+"  •  OCR: "+("готов" if self.hardware.get("ocr") else "проверьте установку"),wraplength=510).pack(anchor="w",pady=6)
         def save():
-            for k,v in vars.items():self.prefs[k]=float(v.get()) if k=="step" else v.get() if k in ("quality","speech_device","speech_model","game_profile","neural_device","reaction_sensitivity") else int(v.get())
+            for k,v in vars.items():
+                if k=="reaction_sensitivity":self.prefs[k]=next((key for key,label in sensitivity_names.items() if label==v.get()),"balanced")
+                else:self.prefs[k]=float(v.get()) if k=="step" else v.get() if k in ("quality","speech_device","speech_model","game_profile","neural_device") else int(v.get())
             self.prefs["neural_audio"]=neural.get();self.prefs["gpu_decode"]=gpu.get();self.prefs["auto_watch"]=autowatch.get();self.prefs["personalize"]=learn.get();self.snapshot_prefs();win.destroy()
-        ttk.Button(p,text="Сохранить настройки",command=save,style="Accent.TButton").pack(anchor="e",pady=10)
+        ttk.Button(win,text="Сохранить настройки",command=save,style="Accent.TButton").pack(anchor="e",padx=18,pady=10)
     def install_audio_model(self):
         if os.name!="nt":
             messagebox.showinfo("AST","Установщик AST предназначен для Windows.");return
