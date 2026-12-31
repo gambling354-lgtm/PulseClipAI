@@ -122,3 +122,5 @@ jobs:
 # Voice feature cache regression: rebuild development artifacts.
 
 # Voice clip budget and localized settings: validate final development state.
+
+# Revalidate KDA auxiliary-number guard and exact OCR cache.
