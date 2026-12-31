@@ -29,36 +29,77 @@ class KdaTracker:
     """
     def __init__(self, confirmation=2, step=1.0):
         self.confirmation=confirmation;self.step=step;self.baseline=None
-        self.last_good=None;self.candidate=None;self.first=None;self.repeats=0
-        self.events=[];self.valid=0;self.total=0;self.resets=0
+        self.last_good=None;self.candidate=None;self.first=None;self.repeats=0;self.missing=0
+        self.events=[];self.valid=0;self.total=0;self.resets=0;self.unlocalized=[];self.initial_kda=None
+    def _clear(self):
+        self.candidate=None;self.first=None;self.repeats=0;self.missing=0
+    def _small_transition(self,value):
+        if self.baseline is None:return True
+        delta=[a-b for a,b in zip(value,self.baseline)]
+        return all(x>=0 for x in delta) and delta[0]<=2
     def observe(self,t,value):
         self.total+=1
         if value is None:
-            self.candidate=None;self.repeats=0;return
+            # One unreadable frame is common with spell effects or compression.
+            # It may interrupt a small, otherwise consistent transition. Large
+            # jumps and resets still require uninterrupted exact confirmations.
+            if self.candidate is not None and not self.missing and self._small_transition(self.candidate):
+                self.missing=1
+            else:self._clear()
+            return
         self.valid+=1
         if value==self.baseline:
-            self.last_good=t;self.candidate=None;self.repeats=0;return
-        if self.candidate!=value:
-            self.candidate=value;self.first=t;self.repeats=1
-        else:self.repeats+=1
+            self.last_good=t;self._clear();return
+        compatible=(self.candidate is not None and self._small_transition(value)
+                    and self._small_transition(self.candidate)
+                    and self.candidate[0]==value[0]
+                    and all(b>=a for a,b in zip(self.candidate,value)))
+        if self.candidate==value or compatible:
+            self.repeats+=1;self.candidate=value
+        else:self.candidate=value;self.first=t;self.repeats=1
+        self.missing=0
         if self.repeats<self.confirmation:return
         old=self.baseline
         if old is not None:
             delta=[a-b for a,b in zip(value,old)]
             uncertainty=max(self.step,self.first-self.last_good if self.last_good is not None else self.step)
             if all(x>=0 for x in delta) and 0<delta[0]<=5:
-                # Rapid double/triple kills can share a sampling interval.
-                # Larger jumps require a third independent temporal reading.
                 if delta[0]>=3 and self.repeats<max(3,self.confirmation):return
-                # If OCR is absent for a long time, we know only the counter delta,
-                # not the actual instant. Don't invent localized kill clips.
                 if uncertainty<=12:
                     self.events.append(Kill(self.first,delta[0],"OCR K/D/A",uncertainty))
+                else:
+                    # Keep diagnostics, not invented kill timestamps.
+                    self.unlocalized.append({"start":max(0,self.first-uncertainty),"end":self.first,
+                                             "count":delta[0]})
             elif any(x<0 for x in delta) or delta[0]>5:
-                # Single spurious lower counter shouldn't corrupt the baseline.
                 if self.repeats<max(6,self.confirmation):return
                 self.resets+=1
-        self.baseline=value; self.last_good=t;self.candidate=None;self.repeats=0
+        if self.initial_kda is None:self.initial_kda=value
+        self.baseline=value; self.last_good=t;self._clear()
+
+def review_intervals(rows,duration):
+    """Validate gap diagnostics before displaying or turning them into drafts."""
+    if not isinstance(rows,list):return []
+    out=[]
+    for row in rows:
+        try:
+            a,b=float(row["start"]),float(row["end"]);count=row["count"]
+            if not (math.isfinite(a) and math.isfinite(b) and 0<=a<b<=duration
+                    and type(count) is int and 1<=count<=5):continue
+            out.append({"start":a,"end":b,"count":count})
+        except (ValueError,TypeError,KeyError,OverflowError):continue
+    return sorted(out,key=lambda r:r["start"])
+
+def review_clip(row,duration):
+    """Explicitly requested manual draft, not a confirmed kill."""
+    rows=review_intervals([row],duration)
+    if not rows:raise ValueError("Нет корректного интервала")
+    r=rows[0];a=max(0,r["start"]-5);b=min(duration,r["end"]+5)
+    if b-a>90:raise ValueError("Интервал слишком длинный. Перейдите к началу и выберите границы вручную.")
+    return core.Clip(a,b,0,["Неуточнённый скачок K/D/A; время события неизвестно, проверьте видео."],
+                     category="На проверку • K/D/A",manual=True,
+                     score_details={"kda_review":True,"review_start":r["start"],"review_end":r["end"],"possible_kills":r["count"]})
+
 
 def match_kills(data,player,offset,duration):
     if not isinstance(data,dict):raise ValueError("Неверный формат матча")
@@ -141,18 +182,47 @@ def _is_left_hud(roi):
     x,y,w,h=roi
     return x<.12 and .025<=y<.12 and w<.17 and h<.065
 
-def _crop_frame(media,roi,at,stop=None,*,gpu=False):
+def _crop_spec(media,roi):
     x,y,w,h=_pixels(media,roi)
     ow=min(640,max(160,w*3));oh=min(180,max(40,h*3))
+    vf=f"crop={w}:{h}:{x}:{y},scale={ow}:{oh}:force_original_aspect_ratio=decrease,pad={ow}:{oh}:(ow-iw)/2:(oh-ih)/2,format=gray"
+    return vf,ow,oh
+
+def _crop_frame(media,roi,at,stop=None,*,gpu=False):
+    vf,ow,oh=_crop_spec(media,roi)
     hw=["-hwaccel","cuda","-hwaccel_output_format","cuda"] if gpu else []
-    vf=("hwdownload,format=nv12," if gpu else "")+f"crop={w}:{h}:{x}:{y},scale={ow}:{oh}:force_original_aspect_ratio=decrease,pad={ow}:{oh}:(ow-iw)/2:(oh-ih)/2,format=gray"
+    vf=("hwdownload,format=nv12," if gpu else "")+vf
     data=core.run(core.ffmpeg("-ss",at,*hw,"-threads",2,"-i",media.path,"-frames:v",1,
         "-filter_threads",1,"-vf",vf,
         "-c:v","pgm","-f","image2pipe","pipe:1"),stop,timeout=25)
     return data,ow,oh
 
-def read_roi_at(media,roi,at,stop=None,*,gpu=False):
-    data,w,h=_crop_frame(media,roi,at,stop,gpu=gpu)
+def _crop_many(media,rois,at,stop=None):
+    """Decode one frame once, crop using the unchanged FFmpeg filters.
+
+    A vertical strip of padded grayscale crops is split in memory. Width and
+    height are bounded by the existing OCR crop limits, not source resolution.
+    """
+    if not 2<=len(rois)<=16:raise ValueError("Размер набора HUD")
+    specs=[_crop_spec(media,roi) for roi in rois]
+    width=max(w for _,w,_ in specs);height=sum(h for _,_,h in specs)
+    parts=["[0:v:0]split="+str(len(rois))+"".join(f"[s{i}]" for i in range(len(rois)))]
+    for i,(vf,w,h) in enumerate(specs):
+        extra=f",pad={width}:{h}:0:0" if w!=width else ""
+        parts.append(f"[s{i}]{vf}{extra}[c{i}]")
+    parts.append("".join(f"[c{i}]" for i in range(len(rois)))+f"vstack=inputs={len(rois)}[hud]")
+    strip=core.run(core.ffmpeg("-ss",at,"-threads",2,"-i",media.path,"-filter_complex_threads",1,
+        "-filter_complex",";".join(parts),"-map","[hud]","-frames:v",1,"-c:v","pgm","-f","image2pipe","pipe:1"),stop,timeout=35)
+    if len(strip)<width*height:raise core.MediaError("Пустой пакет кадров K/D/A")
+    pixels=memoryview(strip)[-width*height:];result={};offset=0
+    for roi,(_,w,h) in zip(rois,specs):
+        raw=b"".join(pixels[(offset+y)*width:(offset+y)*width+w] for y in range(h))
+        result[tuple(roi)]=(f"P5\n{w} {h}\n255\n".encode()+raw,w,h)
+        offset+=h
+    return result
+
+def read_roi_at(media,roi,at,stop=None,*,gpu=False,prepared=None):
+    data,w,h=prepared if prepared is not None else _crop_frame(media,roi,at,stop,gpu=gpu)
     if not data or len(data)<w*h:return None
     exe=core.binary("tesseract")
     raw=data[-w*h:]
@@ -163,7 +233,6 @@ def read_roi_at(media,roi,at,stop=None,*,gpu=False):
     if original is None:return v
     if v is not None and v[0]!=original[0]:return None
     return original
-
 def preflight(media,roi,stop=None,progress=lambda p,s:None,*,at=None,gpu=False,quick=False):
     """Bounded real-frame OCR check before expensive sequential decoding.
     A selected rectangle including the entire left stats panel cannot identify K/D/A.
@@ -246,16 +315,32 @@ def _verified_left(media,stop=None,progress=lambda p,s:None,*,at=None):
     Early stop on empty crops, full verification before choosing a region.
     """
     times=_sample_times(media,at);presets=list(_left_presets())
+    # Keep the common default geometry cheap. For the slower fallback presets
+    # reuse a single decoded frame per timestamp rather than seek/decode again.
+    from pathlib import Path
+    batch_enabled=Path(media.path).is_file()
+    prepared={}
     for j,roi in enumerate(presets):
         readings=[]
         for i,t in enumerate(times):
             core.check_cancel(stop)
-            v=read_roi_at(media,roi,t,stop)
+            crop=None
+            if j>=2 and batch_enabled:
+                if t not in prepared:
+                    try:prepared[t]=_crop_many(media,presets[2:],t,stop)
+                    except (core.MediaError,OSError,ValueError):
+                        batch_enabled=False;prepared.clear()
+                crop=prepared.get(t,{}).get(tuple(roi))
+            v=read_roi_at(media,roi,t,stop,prepared=crop) if crop is not None else read_roi_at(media,roi,t,stop)
             readings.append((t,v))
             progress((j+(i+1)/len(times))/len(presets),f"Автопоиск K/D/A • область {j+1}/{len(presets)} • кадр {i+1}")
             # Early reject new geometry when none of the first three probes
             # read; original presets still sample across the recording.
-            if (j>=2 or (at is not None and float(at)>0)) and i>=2 and not any(v is not None for _,v in readings):break
+            if (j>=2 or (at is not None and float(at)>0)) and i>=2 and not any(v is not None for _,v in readings):
+                # A playhead in the lobby yields three nearby blank samples.
+                # Never reject a preset until distant parts were checked too.
+                sampled=[t for t,_ in readings]
+                if max(sampled)>=media.duration*.60 and max(sampled)-min(sampled)>=media.duration*.30:break
             if i>=4 and _consistent([v for _,v in sorted(readings)]):return roi
         if _consistent([v for _,v in sorted(readings)]):return roi
     return None
@@ -310,7 +395,7 @@ def scan(media,roi,stop=None,progress=lambda p,s:None,*,step=1.0,ocr=None,gpu=Fa
         log("NVDEC не выдал кадры; повтор на CPU")
         return scan(media,roi,stop,progress,step=step,ocr=ocr,gpu=False,log=log)
     progress(min(1,tracker.total*step/media.duration),"Сканирование K/D/A завершено")
-    return tracker.events,{"frames":tracker.total,"readable":tracker.valid,"resets":tracker.resets,"last_kda":tracker.baseline,"decoder":"NVDEC" if gpu else "CPU"}
+    return tracker.events,{"frames":tracker.total,"readable":tracker.valid,"resets":tracker.resets,"last_kda":tracker.baseline,"initial_kda":tracker.initial_kda,"unlocalized":tracker.unlocalized,"unlocalized_kills":sum(x["count"] for x in tracker.unlocalized),"decoder":"NVDEC" if gpu else "CPU"}
 
 def _ocr_pgm(exe,pgm,stop):
     import tempfile
