@@ -43,6 +43,11 @@ class FeatureCache:
             if tmp:
                 try:tmp.unlink(missing_ok=True)
                 except OSError:pass
+    def delete(self,key):
+        """Remove one entry belonging to this unchanged source only."""
+        if not self.current():return False
+        try:self._path(key).unlink(missing_ok=True);return True
+        except OSError:return False
     def prune(self):
         files=[]
         for p in self.root.glob("*.json"):
