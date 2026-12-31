@@ -140,7 +140,7 @@ class ObsTests(unittest.TestCase):
                     stopping.set();deadline=time.monotonic()+5
                     while not bridge.status()['saved'] and time.monotonic()<deadline:time.sleep(.05)
                     self.assertEqual(bridge.status()['saved'],1)
-                    summary=json.loads(gsi.journal_path(d,fingerprint(path)).read_text());self.assertTrue(summary['complete']);self.assertEqual(len(summary['events']),2)
+                    summary=json.loads(gsi.journal_path(d,fingerprint(path)).read_text(encoding='utf-8'));self.assertTrue(summary['complete']);self.assertEqual(len(summary['events']),2)
                     self.assertGreater(summary['events'][1]['time'],summary['events'][0]['time']);self.assertNotIn('123456789',json.dumps(summary))
                 finally:
                     done.set();bridge.close();bridge.thread.join(4);bridge.receiver.thread.join(3);server.shutdown();th.join(2)
