@@ -76,6 +76,28 @@ class VoiceTests(unittest.TestCase):
         with patch.object(vr,"scan",return_value=[hit(10)]),patch.object(core,"speech_segments",return_value={"bad":"data"}):
             out=vr.analyze(Media(),None,0,None,lambda *a:None,lambda x:None,None,studio_prefs.DEFAULTS,speech=True)
         self.assertEqual(len(out),1)
+    def test_waveform_cache_reuses_features_for_other_sensitivity(self):
+        class Media:duration=20.;path="synthetic"
+        class Cache:
+            def __init__(self):self.d={}
+            def get(self,k):return self.d.get(tuple(k))
+            def put(self,k,v):self.d[tuple(k)]=v
+        rng=np.random.default_rng(42);t=np.arange(20*vr.RATE)/vr.RATE
+        x=rng.normal(0,.001,len(t))
+        for a in [7,7.4,7.8,8.2,8.6]:
+            m=(t>=a)&(t<a+.2)
+            x[m]+=.21*rng.normal(0,1,m.sum())+.12*np.sin(2*np.pi*310*t[m])
+        raw=(x*32768).clip(-32768,32767).astype("<i2").tobytes()
+        cache=Cache()
+        with patch.object(core,"pipe_blocks",return_value=[raw]) as decode,patch.object(core,"ffmpeg",return_value=[]):
+            first=vr.scan(Media(),0,None,lambda p:None,cache)
+            self.assertEqual(len(first),1)
+            second=vr.scan(Media(),0,None,lambda p:None,cache,sensitivity="sensitive")
+            self.assertEqual(decode.call_count,1)
+            self.assertEqual(first,second)
+            strict=vr.scan(Media(),0,None,lambda p:None,cache,sensitivity="strict")
+            self.assertEqual(strict,[])
+            self.assertEqual(decode.call_count,1)
     def test_long_features(self):
         z=rows(36000)
         for t in range(120,35000,1200):
