@@ -32,7 +32,7 @@ class Studio(StudioTools):
     def __init__(self,root):
         self.root=root;self.gsi_bridge=None;self.media=None;self.identity=None;self.clips=[];self.roi=None;self.match=None
         self.undo_stack=UndoStack(30);self.draft_undo=[];self.draft_redo=[];self.trim_originals={};self.edit_index=None;self.trim_visible=True
-        self.job=None;self.done=None;self.failed=None;self.analysis_had_previous=False;self.preview_job=None;self.preview_serial=0;self.preview_after=None;self.player=None;self.player_generation=0;self.embedded=None;self.resize_after=None;self.preview_box=None;self.playback_stopping=0.;self.playback_error=False;self.play_after_stop=False
+        self.job=None;self.done=None;self.failed=None;self.analysis_had_previous=False;self.kda_gaps=[];self.preview_job=None;self.preview_serial=0;self.preview_after=None;self.player=None;self.player_generation=0;self.embedded=None;self.resize_after=None;self.preview_box=None;self.playback_stopping=0.;self.playback_error=False;self.play_after_stop=False
         self.closed=False;self.closing=False;self.photo=None;self.roi_item=None;self.roi_mode=False;self.drag=None;self.current_preview=None
         self.watch_folder="";self.watch_generation=0;self.watch_notify=queue.Queue();self.watch_stop=threading.Event();self.ready_obs=[];self.auto_attempted=set();self.mix_proxy=None
         self.prefs=studio_prefs.validate({});self.prefs_queue=queue.Queue(maxsize=1);self.prefs_stop=threading.Event();self.diag_job=None;self.update_job=None;self.update_hint=tk.StringVar(value="");self.hardware={};self.prefs_done=threading.Event();self.preview_cache=PreviewCache(max_bytes=48*1024*1024,max_items=48);self.preview_key=None
@@ -167,7 +167,7 @@ class Studio(StudioTools):
         ttk.Label(settings,textvariable=self.match_info,style="Muted.TLabel",width=15).pack(side="left")
         kda=ttk.Menubutton(settings,text="K/D/A ▾",width=10);kda.pack(side="left",padx=4)
         menu=tk.Menu(kda,tearoff=False,bg=FIELD,fg=TEXT,activebackground=PURPLE)
-        for label,fn in (("Автопоиск по кадру",self.auto_kda),("Выделить область",self.calibrate),("Проверить OCR",self.check_kda),("Сбросить область",self.reset_roi),("Тест 30 сек",self.diagnostic_clip)):
+        for label,fn in (("Автопоиск по кадру",self.auto_kda),("Выделить область",self.calibrate),("Проверить OCR",self.check_kda),("Интервалы на проверку",self.kda_gap_dialog),("Сбросить область",self.reset_roi),("Тест 30 сек",self.diagnostic_clip)):
             menu.add_command(label=label,command=lambda f=fn:f() if not self.job else None)
         kda.configure(menu=menu)
         self.analyze_btn=self.button(settings,"Найти моменты",self.analyze,accent=True);self.analyze_btn.pack(side="right")
@@ -543,7 +543,7 @@ class Studio(StudioTools):
         self.status.set("Чтение записи и истории…")
         self.start_job({"kind":"load","path":p},self.loaded)
     def loaded(self,data):
-        self.mix_proxy=None;self.media=core.Media(**data["media"]);self.identity=data["identity"];self.undo_stack.clear();self.draft_undo.clear();self.draft_redo.clear();self.timeline.set_waveforms(5,[]);self.trim_originals.clear();self.edit_index=None;self.timeline.clear();self.trim_panel.pack_forget();self.trim_status.set("Выберите клип")
+        self.mix_proxy=None;self.kda_gaps=[];self.media=core.Media(**data["media"]);self.identity=data["identity"];self.undo_stack.clear();self.draft_undo.clear();self.draft_redo.clear();self.timeline.set_waveforms(5,[]);self.trim_originals.clear();self.edit_index=None;self.timeline.clear();self.trim_panel.pack_forget();self.trim_status.set("Выберите клип")
         self.profile_roi=self.prefs["roi_profiles"].get(f"{self.media.width}x{self.media.height}")
         self.roi=None;self.roi_mode=False;self.photo=None;self.photo_full=None;self.photo_small=None;self.canvas_image=None;self.canvas.delete("all")
         self.canvas.create_text(16,16,anchor="nw",fill=MUTED,text="Загрузка кадра…")
@@ -625,10 +625,13 @@ class Studio(StudioTools):
             job.update(match=self.match[0],player=self.match[1],offset=self.match[2])
         self.status.set("Подготовка анализа…")
         if self.start_job(job,self.analyzed):
+            self.kda_gaps=[]
             self.analysis_had_previous=self.analysis_had_previous or bool(self.clips)
             self.clips=[];self.edit_index=None;self.timeline.clear();self.trim_panel.pack_forget();self.refresh();self.start.set("0");self.end.set("0")
             self.notes.set("Новый анализ выполняется. Старые клипы остаются в истории записи.")
     def analyzed(self,result):
+        raw_gaps=result.get("stats",{}).get("unlocalized",[])
+        self.kda_gaps=playerkills.review_intervals(raw_gaps,self.media.duration) if raw_gaps and self.media else []
         if result["roi"]:
             self.roi=result["roi"];self.roi_info.set("K/D/A: проверьте рамку")
         if result.get("stats"):
@@ -649,6 +652,43 @@ class Studio(StudioTools):
         if note:self.notes.set(note+("\nСтарые клипы скрыты, но сохранены в истории." if not result["clips"] and had_previous else ""))
         elif not self.clips:self.notes.set("Новых моментов не найдено.")
         self.log(self.status.get()+" "+(note or ""))
+    def kda_gap_dialog(self):
+        if not self.media or self.job:return
+        rows=list(getattr(self,"kda_gaps",[]))
+        if not rows:
+            messagebox.showinfo("K/D/A","После последнего анализа нет неуточнённых интервалов. Это не гарантия, что все убийства распознаны.");return
+        win=tk.Toplevel(self.root);win.title("K/D/A • интервалы на проверку");win.geometry("640x410");win.transient(self.root);win.grab_set()
+        panel=ttk.Frame(win,padding=16);panel.pack(fill="both",expand=True)
+        ttk.Label(panel,text="Проверьте плохо читаемые участки",style="Title.TLabel").pack(anchor="w")
+        ttk.Label(panel,text="Счётчик вырос между кадрами, но точное время неизвестно. Эти интервалы не считаются подтверждёнными убийствами.",wraplength=595).pack(anchor="w",pady=8)
+        grid=ttk.Frame(panel);grid.pack(fill="both",expand=True)
+        table=ttk.Treeview(grid,columns=("span","len","number"),show="headings",selectmode="browse",height=8)
+        for key,label,width in (("span","Время записи",200),("len","Длительность",120),("number","Возможный прирост",160)):
+            table.heading(key,text=label);table.column(key,width=width,anchor="center")
+        table.pack(side="left",fill="both",expand=True)
+        scroll=ttk.Scrollbar(grid,orient="vertical",command=table.yview);scroll.pack(side="right",fill="y");table.configure(yscrollcommand=scroll.set)
+        for i,r in enumerate(rows):table.insert("","end",iid=str(i),values=(f"{stamp(r['start'])}–{stamp(r['end'])}",f"{r['end']-r['start']:.1f} с",f"+{r['count']} K?"))
+        table.selection_set("0")
+        def chosen():
+            sel=table.selection()
+            return rows[int(sel[0])] if sel else None
+        def jump(edge):
+            r=chosen()
+            if r is None:return
+            win.destroy();self.stop_player();self.full_preview.set(True);self.update_seek_range();self.seek_to(r[edge],native=False)
+        def draft():
+            r=chosen()
+            if r is None:return
+            if self.trim_originals:
+                messagebox.showinfo("Монтаж","Сначала сохраните текущий монтаж.",parent=win);return
+            try:c=playerkills.review_clip(r,self.media.duration)
+            except ValueError as e:messagebox.showinfo("Интервал",str(e),parent=win);return
+            if self.save_list(self.clips+[c],len(self.clips)):win.destroy()
+        bar=ttk.Frame(panel);bar.pack(fill="x",pady=(10,0))
+        ttk.Button(bar,text="К началу",command=lambda:jump("start")).pack(side="left")
+        ttk.Button(bar,text="К концу",command=lambda:jump("end")).pack(side="left",padx=5)
+        ttk.Button(bar,text="Создать черновик",style="Accent.TButton",command=draft).pack(side="right")
+        table.bind("<Double-1>",lambda e:jump("start"))
     def refresh(self):
         self.tree.delete(*self.tree.get_children())
         for i,c in enumerate(self.clips):
