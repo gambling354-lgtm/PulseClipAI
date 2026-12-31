@@ -32,7 +32,7 @@ class Studio(StudioTools):
     def __init__(self,root):
         self.root=root;self.gsi_bridge=None;self.media=None;self.identity=None;self.clips=[];self.roi=None;self.match=None
         self.undo_stack=UndoStack(30);self.draft_undo=[];self.draft_redo=[];self.trim_originals={};self.edit_index=None;self.trim_visible=True
-        self.job=None;self.done=None;self.failed=None;self.analysis_had_previous=False;self.kda_gaps=[];self.preview_job=None;self.preview_serial=0;self.preview_after=None;self.player=None;self.player_generation=0;self.embedded=None;self.resize_after=None;self.preview_box=None;self.playback_stopping=0.;self.playback_error=False;self.play_after_stop=False
+        self.job=None;self.done=None;self.failed=None;self.analysis_had_previous=False;self.kda_gaps=[];self.fresh_kda=False;self.preview_job=None;self.preview_serial=0;self.preview_after=None;self.player=None;self.player_generation=0;self.embedded=None;self.resize_after=None;self.preview_box=None;self.playback_stopping=0.;self.playback_error=False;self.play_after_stop=False
         self.closed=False;self.closing=False;self.photo=None;self.roi_item=None;self.roi_mode=False;self.drag=None;self.current_preview=None
         self.watch_folder="";self.watch_generation=0;self.watch_notify=queue.Queue();self.watch_stop=threading.Event();self.ready_obs=[];self.auto_attempted=set();self.mix_proxy=None
         self.prefs=studio_prefs.validate({});self.prefs_queue=queue.Queue(maxsize=1);self.prefs_stop=threading.Event();self.diag_job=None;self.update_job=None;self.update_hint=tk.StringVar(value="");self.hardware={};self.prefs_done=threading.Event();self.preview_cache=PreviewCache(max_bytes=48*1024*1024,max_items=48);self.preview_key=None
@@ -167,7 +167,7 @@ class Studio(StudioTools):
         ttk.Label(settings,textvariable=self.match_info,style="Muted.TLabel",width=15).pack(side="left")
         kda=ttk.Menubutton(settings,text="K/D/A ▾",width=10);kda.pack(side="left",padx=4)
         menu=tk.Menu(kda,tearoff=False,bg=FIELD,fg=TEXT,activebackground=PURPLE)
-        for label,fn in (("Автопоиск по кадру",self.auto_kda),("Выделить область",self.calibrate),("Проверить OCR",self.check_kda),("Интервалы на проверку",self.kda_gap_dialog),("Сбросить область",self.reset_roi),("Тест 30 сек",self.diagnostic_clip)):
+        for label,fn in (("Автопоиск по кадру",self.auto_kda),("Выделить область",self.calibrate),("Проверить OCR",self.check_kda),("Интервалы на проверку",self.kda_gap_dialog),("Сбросить область",self.reset_roi),("Пересчитать OCR с нуля",self.recompute_kda),("Тест 30 сек",self.diagnostic_clip)):
             menu.add_command(label=label,command=lambda f=fn:f() if not self.job else None)
         kda.configure(menu=menu)
         self.analyze_btn=self.button(settings,"Найти моменты",self.analyze,accent=True);self.analyze_btn.pack(side="right")
@@ -543,7 +543,7 @@ class Studio(StudioTools):
         self.status.set("Чтение записи и истории…")
         self.start_job({"kind":"load","path":p},self.loaded)
     def loaded(self,data):
-        self.mix_proxy=None;self.kda_gaps=[];self.media=core.Media(**data["media"]);self.identity=data["identity"];self.undo_stack.clear();self.draft_undo.clear();self.draft_redo.clear();self.timeline.set_waveforms(5,[]);self.trim_originals.clear();self.edit_index=None;self.timeline.clear();self.trim_panel.pack_forget();self.trim_status.set("Выберите клип")
+        self.mix_proxy=None;self.kda_gaps=[];self.fresh_kda=False;self.media=core.Media(**data["media"]);self.identity=data["identity"];self.undo_stack.clear();self.draft_undo.clear();self.draft_redo.clear();self.timeline.set_waveforms(5,[]);self.trim_originals.clear();self.edit_index=None;self.timeline.clear();self.trim_panel.pack_forget();self.trim_status.set("Выберите клип")
         self.profile_roi=self.prefs["roi_profiles"].get(f"{self.media.width}x{self.media.height}")
         self.roi=None;self.roi_mode=False;self.photo=None;self.photo_full=None;self.photo_small=None;self.canvas_image=None;self.canvas.delete("all")
         self.canvas.create_text(16,16,anchor="nw",fill=MUTED,text="Загрузка кадра…")
@@ -619,13 +619,13 @@ class Studio(StudioTools):
         if self.trim_originals:
             self.status.set("Сохраните монтаж перед новым анализом");return
         self.snapshot_prefs()
-        job=self.payload("analyze",mode=mode,roi=self.roi,profile_roi=self.profile_roi,game=self.track(self.game.get()),mic=self.track(self.mic.get()),speech=self.speech.get(),device=self.prefs["speech_device"],prefs=self.prefs,gpu_decode=self.prefs["gpu_decode"],check_time=self.safe_at())
+        job=self.payload("analyze",mode=mode,roi=self.roi,profile_roi=self.profile_roi,game=self.track(self.game.get()),mic=self.track(self.mic.get()),speech=self.speech.get(),device=self.prefs["speech_device"],prefs=self.prefs,gpu_decode=self.prefs["gpu_decode"],check_time=self.safe_at(),fresh_kda=getattr(self,"fresh_kda",False))
         if mode=="match":
             if not self.match:messagebox.showinfo("Матч","Импортируйте журнал матча.");return
             job.update(match=self.match[0],player=self.match[1],offset=self.match[2])
         self.status.set("Подготовка анализа…")
         if self.start_job(job,self.analyzed):
-            self.kda_gaps=[]
+            self.fresh_kda=False;self.kda_gaps=[]
             self.analysis_had_previous=self.analysis_had_previous or bool(self.clips)
             self.clips=[];self.edit_index=None;self.timeline.clear();self.trim_panel.pack_forget();self.refresh();self.start.set("0");self.end.set("0")
             self.notes.set("Новый анализ выполняется. Старые клипы остаются в истории записи.")
@@ -1013,8 +1013,13 @@ class Studio(StudioTools):
             self.status.set(f"Тестовый отрывок сохранён • {data['size']/1024**2:.1f} МБ")
             messagebox.showinfo("Готово","Видео без звука сохранено локально. Если хотите, прикрепите его в чат для проверки распознавания.\n"+data["path"])
         self.start_job(self.payload("diagnostic_clip",dest=dest,time=self.safe_at()),done)
+    def recompute_kda(self):
+        if not self.media or self.job:return
+        if MODES[self.mode.get()] not in ("auto","ocr","hybrid","voice_hybrid","smart"):
+            self.mode.set(next(k for k,v in MODES.items() if v=="ocr"))
+        self.fresh_kda=True;self.analyze()
     def reset_roi(self):
-        self.roi=None;self.profile_roi=None;self.roi_mode=False;self.canvas.delete("roi");self.roi_info.set("Автопоиск")
+        self.fresh_kda=True;self.roi=None;self.profile_roi=None;self.roi_mode=False;self.canvas.delete("roi");self.roi_info.set("Автопоиск")
         if self.media:self.prefs["roi_profiles"].pop(f"{self.media.width}x{self.media.height}",None);self.snapshot_prefs()
     def drag_start(self,e):
         if self.roi_mode and self.photo:self.drag=(e.x,e.y)
@@ -1144,13 +1149,17 @@ class Studio(StudioTools):
                     except queue.Empty:break
                     kind,data=event["kind"],event["data"]
                     if kind=="log":self.log(data);continue
-                    callback=self.done;failure=self.failed;self.job=None;self.done=None;self.failed=None;self.set_busy(False)
+                    operation=self.job.payload.get("kind");callback=self.done;failure=self.failed;self.job=None;self.done=None;self.failed=None;self.set_busy(False)
                     if kind=="done" and not self.closing:self.percent.set(1);self.progress_text.set("100%");callback(data)
                     elif kind=="error":
                         self.status.set("Ошибка: "+str(data)[:160]);self.log(data)
+                        if operation=="analyze" and not self.closing:
+                            self.notes.set("Повторите поиск той же записи. Доступный промежуточный кэш K/D/A будет проверен перед повторным OCR. Старые клипы остаются в истории.")
                         if failure and not self.closing:failure(str(data))
                     elif kind=="cancel":
-                        self.status.set("Операция отменена")
+                        self.status.set("Анализ остановлен • можно повторить" if operation=="analyze" else "Операция отменена")
+                        if operation=="analyze" and not self.closing:
+                            self.notes.set("Нажмите «Найти моменты» снова. Если промежуточные кадры K/D/A сохранены, программа проверит и использует их. Старые клипы остаются в истории.")
                         if failure and not self.closing:failure("Операция отменена")
                     break
             if self.preview_job:
