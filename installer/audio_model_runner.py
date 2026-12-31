@@ -2,6 +2,12 @@
 import json,sys,wave
 from pathlib import Path
 MODEL="MIT/ast-finetuned-audioset-10-10-0.4593"
+def write_result(path,device,rows):
+    """Atomic incremental result, readable while inference is running."""
+    path=Path(path);tmp=path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"device":device,"rows":rows},allow_nan=False),encoding="utf-8")
+    tmp.replace(path)
+
 def main():
     import numpy as np
     import torch
@@ -34,5 +40,6 @@ def main():
             device="cpu";model.to(device);probs=infer(x)
         labels={str(model.config.id2label[i]):float(p) for i,p in enumerate(probs[0]) if p>=.15}
         rows.append({"time":item["time"],"labels":labels})
-    Path(spec["result"]).write_text(json.dumps({"device":device,"rows":rows},allow_nan=False),encoding="utf-8")
+        write_result(spec["result"],device,rows)
+    write_result(spec["result"],device,rows)
 if __name__=="__main__":main()
