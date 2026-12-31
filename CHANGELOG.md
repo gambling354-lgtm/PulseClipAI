@@ -1,3 +1,9 @@
+## v0.36.0 — развитие голосового анализа (ветка разработки)
+- Чувствительность голосовых кандидатов: strict / balanced / sensitive. Дополнительный микрофонный путь для шумноподобных ритмических реакций; не переносится на смешанный игровой звук. Нейросеть AST остаётся опциональной.
+- Границы клипа учитывают соседние голосовые признаки и доступные реплики Whisper. Совпадающие акустические, AST и речевые признаки объединяются по времени события; подтверждённые убийства не укорачиваются. Источники звука сохраняются в данных клипа.
+- Установщик AST и runner включаются в пакет EXE; запуск из настроек по явному подтверждению. Модель и зависимости скачиваются только по запросу; режим CPU остаётся доступен.
+- Настройки прокручиваются при недостатке высоты экрана. Синтетические проверки, включая часовой массив признаков; реальные эмоции и физическая RTX 5060 Ti пока не проверены.
+
 ## K/D/A autolocate hotfix (0.35.1 and development)
 - Scaled top-left HUD presets, use current playhead plus distant samples, majority monotonic OCR chain, automatic profile reuse after reliable scan, no stale automatic ROI on failure. New K/D/A menu action. Verified previous user screenshot locally at 1080p and 1440p and simulated H.264 recordings at HUD scales 80%, 120%, 135%. No real match validation yet.
 
