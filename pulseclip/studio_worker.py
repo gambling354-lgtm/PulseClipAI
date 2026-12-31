@@ -244,7 +244,7 @@ def execute(job,stop,progress,log):
                 voices=voice_reactions.analyze(m,job.get("game"),job.get("mic"),stop,
                     lambda p,s:progress((.40+.16*p if mode=="smart" else .53+.22*p if mode=="hybrid" else .53+.46*p if mode=="voice_hybrid" else .99*p),s),
                     log,cache,prefs,job.get("speech",False),job.get("device","cpu"))
-                clips=voice_reactions.merge(clips,personalize(voices),max(8,prefs["extra_limit"]))
+                clips=voice_reactions.merge(clips,personalize(voices),prefs["reaction_limit"])
                 source=(exact_source+" + голосовые кандидаты" if events else "Голосовые кандидаты (не подтверждённые убийства)")
                 if not voices:log("Выраженные голосовые реакции не обнаружены.")
             except (core.MediaError,OSError,ValueError) as e:
