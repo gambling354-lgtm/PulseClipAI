@@ -218,7 +218,7 @@ def execute(job,stop,progress,log):
                 if roi is None:
                     roi=playerkills.discover(m,stop,lambda p,s:progress(p*.09,s),at=job.get("check_time"))
                 if roi is None:raise core.MediaError("Строка K/D/A не найдена однозначно. Выделите её на кадре вручную.")
-                key=["player-kda-v8",list(roi),step]
+                key=["player-kda-v9",list(roi),step]
                 saved=cache.get(key) if cache else None
                 if isinstance(saved,dict) and "events" in saved and "stats" in saved:
                     events=[playerkills.Kill(**e) for e in saved["events"]];stats=saved["stats"];log("K/D/A: данные из кэша")
@@ -235,6 +235,12 @@ def execute(job,stop,progress,log):
                     fallback="K/D/A читается ненадёжно. Выберите кадр матча и запустите автопоиск K/D/A либо выделите три числа.";events=[]
                     if job.get("roi") is None:roi=None
                 elif readable<.75:fallback=f"Низкая читаемость HUD ({readable:.0%}); возможны пропуски. Проверьте выделенную область."
+                if stats.get("unlocalized_kills",0):
+                    msg=f"K/D/A: ещё {stats['unlocalized_kills']} возможных убийств между плохо читаемыми кадрами; точное время неизвестно, клипы не созданы."
+                    fallback=(fallback+" • " if fallback else "")+msg;log(msg)
+                    fallback+=" Откройте K/D/A → Интервалы на проверку."
+                    for interval in stats.get("unlocalized",[])[:20]:
+                        log(f"Неуточнённый интервал: {interval['start']:.1f}–{interval['end']:.1f} с, +{interval['count']} K")
             except (core.MediaError,OSError,ValueError) as e:
                 fallback=str(e);log(fallback)
                 if job.get("roi") is None:roi=None
