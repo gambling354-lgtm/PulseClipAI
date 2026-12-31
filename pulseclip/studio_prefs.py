@@ -5,7 +5,7 @@ from pathlib import Path
 from . import storage, playerkills
 DEFAULTS={"output":str(Path.home()/"Videos"/"PulseClip"),"watch":"","mode":"ocr","layout":"fit",
           "nvenc":True,"gpu_decode":True,"speech":False,"speech_device":"cpu","speech_model":"small","subtitles":False,"before":22,"after":18,
-          "merge_gap":24,"step":1.0,"quality":"balanced","extra_limit":8,"auto_watch":False,"roi_profiles":{},"personalize":True,"caption_style":"classic","caption_position":"bottom","caption_words":True,"srt":False,"update_folder":"","update_feed":"","auto_updates":True,"game_gain":75,"mic_gain":100,"audio_profile":"off","fade":False,"neural_audio":False,"neural_device":"auto","game_profile":"dota"}
+          "merge_gap":24,"step":1.0,"quality":"balanced","extra_limit":8,"auto_watch":False,"roi_profiles":{},"personalize":True,"caption_style":"classic","caption_position":"bottom","caption_words":True,"srt":False,"update_folder":"","update_feed":"","auto_updates":True,"game_gain":75,"mic_gain":100,"audio_profile":"off","fade":False,"neural_audio":False,"neural_device":"auto","reaction_sensitivity":"balanced","game_profile":"dota"}
 def validate(data):
     result={**DEFAULTS,"roi_profiles":{}}
     if not isinstance(data,dict):return result
@@ -14,7 +14,7 @@ def validate(data):
         if isinstance(value,str) and len(value)<=4096:result[k]=value
     for k in ("nvenc","gpu_decode","speech","subtitles","auto_watch","personalize","caption_words","srt","fade","neural_audio","auto_updates"):
         if isinstance(data.get(k),bool):result[k]=data[k]
-    enums={"mode":{"ocr","auto","match","heuristic","hybrid","voice_hybrid","reactions","smart","gsi"},"layout":{"fit","crop","dual","smart_dual","follow"},
+    enums={"reaction_sensitivity":{"strict","balanced","sensitive"},"mode":{"ocr","auto","match","heuristic","hybrid","voice_hybrid","reactions","smart","gsi"},"layout":{"fit","crop","dual","smart_dual","follow"},
            "game_profile":{"dota","generic"},"neural_device":{"auto","cpu","cuda"},"audio_profile":{"off","speech","duck"},"caption_style":{"classic","pulse","minimal"},"caption_position":{"bottom","middle","top"},"quality":{"fast","balanced","high"},"speech_device":{"cpu","cuda"},"speech_model":{"tiny","base","small","medium"},"step":{.5,1.0,2.0}}
     for k,values in enums.items():
         v=data.get(k)
