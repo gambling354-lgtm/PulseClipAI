@@ -6,6 +6,7 @@ import importlib.util
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 root=Path(SPECPATH)
 datas=[(str(root/'installer'/'pulseclip.ico'), 'assets'),(str(root/'installer'/'pulseclip.png'), 'assets')]
+datas += [(str(root/'installer'/name), 'installer') for name in ('install_audio_model.ps1','audio_model_runner.py')]
 binaries=[]
 hidden=['pulseclip.studio_worker','pulseclip.speech_worker','pulseclip.studio','pulseclip.app']
 if importlib.util.find_spec('faster_whisper'):
