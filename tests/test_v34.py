@@ -37,7 +37,7 @@ class Tests(unittest.TestCase):
             def execute(job,stop,progress,log):
                 if job["kind"]=="load":
                     p=job["path"]
-                    if p==str(a):raise RuntimeError("bad")
+                    if Path(p).resolve()==a.resolve():raise RuntimeError("bad")
                     return {"identity":fingerprint(p),"media":asdict(core.Media(p,10,1920,1080,[])),"roles":{}}
                 return {"clips":[{}],"note":""}
             out=studio_batch.run([a,b,a],{},None,lambda *x:None,lambda x:None,execute)
