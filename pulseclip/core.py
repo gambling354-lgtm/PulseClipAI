@@ -50,7 +50,7 @@ def spawn(args, **kw):
                     return subprocess.Popen(args,**kw)
                 finally:ctypes.windll.kernel32.SetDllDirectoryW(str(sys._MEIPASS))
     return subprocess.Popen(args,**kw)
-def run(args, stop=None, timeout=None, *, capture_stderr=False,cwd=None):
+def run(args, stop=None, timeout=None, *, capture_stderr=False,cwd=None,on_poll=None):
     check_cancel(stop)
     p = spawn(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,cwd=cwd)
     deadline=time.monotonic()+timeout if timeout else None
@@ -60,6 +60,7 @@ def run(args, stop=None, timeout=None, *, capture_stderr=False,cwd=None):
             except subprocess.TimeoutExpired:
                 check_cancel(stop)
                 if deadline and time.monotonic()>deadline:raise MediaError("Истекло время ожидания внешней программы")
+                if on_poll is not None:on_poll()
         if p.returncode: raise MediaError(err.decode("utf-8","replace")[-3500:])
         return (out,err) if capture_stderr else out
     finally:
