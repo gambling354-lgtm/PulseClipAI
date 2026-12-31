@@ -3,7 +3,7 @@ No audio inference is used to establish a player's kill. OCR remains fallible.
 All timestamps here are recording seconds, not game-clock seconds.
 """
 from __future__ import annotations
-import re, math, hashlib
+import re, math, hashlib, time
 from collections import OrderedDict
 from dataclasses import dataclass
 from . import core
@@ -367,7 +367,62 @@ def _verified_left(media,stop=None,progress=lambda p,s:None,*,at=None):
         if _consistent([v for _,v in sorted(readings)]):return roi
     return None
 
-def scan(media,roi,stop=None,progress=lambda p,s:None,*,step=1.0,ocr=None,gpu=False,log=lambda s:None):
+CHECKPOINT_SCHEMA="player-kda-v10-checkpoint-v1"
+
+def checkpoint_key(roi,step,gpu):
+    return [CHECKPOINT_SCHEMA,list(validate_roi(roi)),float(step),"nvdec" if gpu else "cpu"]
+
+class ScanCheckpoint:
+    """Atomic prefix of actual OCR observations, keyed by source/ROI/decoder.
+
+    Re-decode from zero on resume to preserve the original frame time grid
+    (including VFR). Skip OCR only when exact raw-crop hashes still match.
+    Persist only finished observations; do not mark a partial scan complete.
+    """
+    def __init__(self,cache,media,roi,step,gpu,log):
+        self.cache=cache;self.key=checkpoint_key(roi,step,gpu);self.log=log
+        self.rows=[];self.prior=[];self.reused=0;self.mismatch=False
+        self.last_saved=0;self.last_time=time.monotonic()
+        if cache is None:return
+        candidate=cache.get(self.key)
+        rows=candidate.get("rows") if isinstance(candidate,dict) else None
+        maximum=min(100000,math.ceil(media.duration/step)+8)
+        if not isinstance(rows,list) or not 1<=len(rows)<=maximum:return
+        for row in rows:
+            if not isinstance(row,list) or len(row)!=2:return
+            digest,val=row
+            if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{32}",digest):return
+            if val is not None and (not isinstance(val,list) or len(val)!=3 or any(type(v) is not int or not 0<=v<=99 for v in val)):return
+        self.prior=rows
+        self.last_saved=len(rows)
+    def digest(self,raw):
+        return hashlib.blake2b(raw,digest_size=16).hexdigest() if self.cache is not None else None
+    def reuse(self,index,digest):
+        if self.mismatch or index>=len(self.prior):return False,None
+        expected,val=self.prior[index]
+        if expected!=digest:
+            self.mismatch=True;self.last_saved=0
+            self.log(f"K/D/A: кадр {index+1} отличается от кэша; оставшаяся часть перечитывается.")
+            return False,None
+        self.reused+=1
+        return True,tuple(val) if val is not None else None
+    def append(self,digest,value):
+        if self.cache is not None and len(self.rows)<100000:self.rows.append([digest,list(value) if value is not None else None])
+    def save(self,force=False):
+        if self.cache is None or not self.rows:return
+        count=len(self.rows)
+        # Cancellation during prefix verification must not destroy a longer
+        # valid previous checkpoint. A changed frame invalidates its suffix.
+        if count<=self.last_saved:return
+        if not force and count-self.last_saved<30 and time.monotonic()-self.last_time<15:return
+        if self.cache.put(self.key,{"rows":self.rows}):
+            self.last_saved=count;self.last_time=time.monotonic()
+
+def discard_checkpoints(cache,roi,step):
+    if cache is not None:
+        for gpu in (False,True):cache.delete(checkpoint_key(roi,step,gpu))
+
+def scan(media,roi,stop=None,progress=lambda p,s:None,*,step=1.0,ocr=None,gpu=False,log=lambda s:None,checkpoint=None):
     """One sequential video decode; bounded crop, OCR cached by exact image hash.
     No full-frame images retained. Tesseract restricted to digits and separators.
     """
@@ -378,12 +433,23 @@ def scan(media,roi,stop=None,progress=lambda p,s:None,*,step=1.0,ocr=None,gpu=Fa
     vf=f"fps={1/step},"+("hwdownload,format=nv12," if gpu else "")+f"crop={w}:{h}:{x}:{y},scale={ow}:{oh}:force_original_aspect_ratio=decrease,pad={ow}:{oh}:(ow-iw)/2:(oh-ih)/2,format=gray"
     exe=core.binary("tesseract") if ocr is None else None
     tracker=KdaTracker(step=step);cache=OrderedDict()
+    journal=ScanCheckpoint(checkpoint,media,roi,step,gpu,log)
+    if journal.prior:
+        log(f"K/D/A: найден промежуточный кэш ({len(journal.prior)} кадров); проверяем совпадение исходных кадров.")
+
     bright=bytes(255 if i>=175 else 0 for i in range(256))
     try:
         hw=["-hwaccel","cuda","-hwaccel_output_format","cuda"] if gpu else []
         for i,raw in enumerate(core.pipe_blocks(core.ffmpeg(*hw,"-threads","4" if not gpu else "2","-i",media.path,"-an","-sn","-filter_threads","1","-vf",vf,"-f","rawvideo","-pix_fmt","gray","pipe:1"),ow*oh,stop)):
             core.check_cancel(stop)
-            if len(raw)!=ow*oh:break
+            if len(raw)!=ow*oh:raise core.MediaError("Неполный кадр OCR")
+            digest=journal.digest(raw)
+            reused,value=journal.reuse(i,digest)
+            if reused:
+                tracker.observe(i*step,value)
+                journal.append(digest,value)
+                if i%10==0:progress(min(.99,(i*step)/media.duration),f"K/D/A: восстановление • {i+1}/{len(journal.prior)} кадров")
+                continue
             # White HUD digits are often stable despite compression noise. Cache
             # the thresholded representation, falling back to original grayscale
             # when OCR cannot read the binarized crop (e.g. colored/dim text).
@@ -408,16 +474,32 @@ def scan(media,roi,stop=None,progress=lambda p,s:None,*,step=1.0,ocr=None,gpu=Fa
                     if value is None:value=threshold_value
                     elif threshold_value is not None and value[0]!=threshold_value[0]:value=None
             tracker.observe(i*step,value)
+            journal.append(digest,value)
+            journal.save()
             if i%5==0:progress(min(.99,(i*step)/media.duration),f"K/D/A: {tracker.valid}/{i+1} кадров прочитано • {sum(e.count for e in tracker.events)} убийств")
+    except core.Cancelled:
+        journal.save(force=True)
+        if journal.last_saved:log(f"K/D/A: промежуточные данные сохранены • {journal.last_saved} кадров")
+        elif journal.rows:log("K/D/A: не удалось сохранить промежуточные данные")
+        raise
+    except OSError:
+        journal.save(force=True)
+        raise
     except core.MediaError as e:
+        journal.save(force=True)
         if not gpu:raise
         log("NVDEC недоступен для этой записи; повтор на CPU: "+str(e))
-        return scan(media,roi,stop,progress,step=step,ocr=ocr,gpu=False,log=log)
+        return scan(media,roi,stop,progress,step=step,ocr=ocr,gpu=False,log=log,checkpoint=checkpoint)
     if gpu and tracker.total==0:
         log("NVDEC не выдал кадры; повтор на CPU")
-        return scan(media,roi,stop,progress,step=step,ocr=ocr,gpu=False,log=log)
+        return scan(media,roi,stop,progress,step=step,ocr=ocr,gpu=False,log=log,checkpoint=checkpoint)
+    if tracker.total==0:raise core.MediaError("Декодер не выдал кадры K/D/A")
+    if journal.prior and tracker.total<len(journal.prior) and not journal.mismatch:
+        raise core.MediaError("Декодер выдал меньше кадров, чем при предыдущем анализе; проверьте запись.")
+    journal.save(force=True)
+    if journal.reused:log(f"K/D/A: повторный OCR пропущен для {journal.reused} кадров.")
     progress(min(1,tracker.total*step/media.duration),"Сканирование K/D/A завершено")
-    return tracker.events,{"frames":tracker.total,"readable":tracker.valid,"resets":tracker.resets,"last_kda":tracker.baseline,"initial_kda":tracker.initial_kda,"aux_glitches":tracker.aux_glitches,"unlocalized":tracker.unlocalized,"unlocalized_kills":sum(x["count"] for x in tracker.unlocalized),"decoder":"NVDEC" if gpu else "CPU"}
+    return tracker.events,{"frames":tracker.total,"readable":tracker.valid,"resets":tracker.resets,"last_kda":tracker.baseline,"initial_kda":tracker.initial_kda,"aux_glitches":tracker.aux_glitches,"unlocalized":tracker.unlocalized,"unlocalized_kills":sum(x["count"] for x in tracker.unlocalized),"decoder":"NVDEC" if gpu else "CPU","resumed_frames":journal.reused}
 
 def _ocr_pgm(exe,pgm,stop):
     import tempfile
