@@ -1,3 +1,6 @@
+## K/D/A autolocate hotfix (0.35.1 and development)
+- Scaled top-left HUD presets, use current playhead plus distant samples, majority monotonic OCR chain, automatic profile reuse after reliable scan, no stale automatic ROI on failure. New K/D/A menu action. Verified previous user screenshot locally at 1080p and 1440p and simulated H.264 recordings at HUD scales 80%, 120%, 135%. No real match validation yet.
+
 ## v0.36.0 (development)
 - Local Dota GSI receiver; read-only OBS WebSocket 5 synchronization, exact completed recording fingerprint, full-vs-partial match gating, optional GSI-only mode, OCR fallback, setup/status dialog, 16 synthetic tests including loopback WebSocket and HTTP journal creation, low-HP GSI recovery candidates (no respawn), OCR label corrected. No physical Windows or live Dota/OBS validation yet.
 
