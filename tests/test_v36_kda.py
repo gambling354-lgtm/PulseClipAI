@@ -32,6 +32,16 @@ class CounterTests(unittest.TestCase):
     def test_half_second_gap_uses_recording_time(self):
         t=self.feed([(0,0,0)]*2+[(1,0,0),None,(1,0,1)],.5)
         self.assertEqual([(e.time,e.uncertainty) for e in t.events],[(1.,.5)])
+    def test_auxiliary_ocr_glitch_does_not_poison_kills(self):
+        t=self.feed([(0,0,0)]*2+[(1,0,90)]*6+[(2,0,0),None,(2,0,1),(3,0,1),(3,0,1)])
+        self.assertEqual([(e.time,e.count) for e in t.events],[(2.,1),(8.,1),(11.,1)])
+        self.assertEqual(t.resets,0)
+        self.assertEqual(t.baseline,(3,0,1))
+        self.assertEqual(t.aux_glitches,6)
+    def test_auxiliary_guard_does_not_mask_counter_reset(self):
+        t=self.feed([(5,4,7)]*2+[(0,0,0)]*6+[(1,0,0)]*2)
+        self.assertEqual(t.resets,1)
+        self.assertEqual([(e.time,e.count) for e in t.events],[(8.,1)])
     def test_reset_requires_consecutive_reads(self):
         t=self.feed([(5,2,1)]*2+[(0,0,0)]*3+[None]+[(0,0,0)]*3)
         self.assertEqual(t.resets,0)
@@ -52,6 +62,15 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual((c.start,c.end),(0,20))
 
 class CropTests(unittest.TestCase):
+    def test_discovery_ocr_cache_includes_unreadable_results(self):
+        from collections import OrderedDict
+        m=core.Media("synthetic",10,1920,1080,[])
+        roi=p.DOTA_LEFT_ROI;w,h=160,40
+        crop=(b"P5\n160 40\n255\n"+bytes([20])*(w*h),w,h)
+        cache=OrderedDict()
+        with patch.object(core,"binary",return_value="tesseract"),patch.object(p,"_ocr_pgm",return_value=None) as ocr:
+            for i in range(10):self.assertIsNone(p.read_roi_at(m,roi,i,prepared=crop,ocr_cache=cache))
+            self.assertEqual(ocr.call_count,2)
     def test_real_1440p_crops_equal_single_decode(self):
         with tempfile.TemporaryDirectory() as d:
             src=Path(d)/"pattern.mkv"
