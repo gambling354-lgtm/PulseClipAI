@@ -218,7 +218,7 @@ def execute(job,stop,progress,log):
                 if roi is None:
                     roi=playerkills.discover(m,stop,lambda p,s:progress(p*.09,s),at=job.get("check_time"))
                 if roi is None:raise core.MediaError("Строка K/D/A не найдена однозначно. Выделите её на кадре вручную.")
-                key=["player-kda-v9",list(roi),step]
+                key=["player-kda-v10",list(roi),step]
                 saved=cache.get(key) if cache else None
                 if isinstance(saved,dict) and "events" in saved and "stats" in saved:
                     events=[playerkills.Kill(**e) for e in saved["events"]];stats=saved["stats"];log("K/D/A: данные из кэша")
@@ -229,6 +229,7 @@ def execute(job,stop,progress,log):
                     events,stats=playerkills.scan(m,roi,stop,lambda p,s:progress(.17+(ocr_end-.17)*p,s),step=step,gpu=check["gpu"],log=log)
                     if cache:cache.put(key,{"events":[asdict(e) for e in events],"stats":stats})
                 log(f"K/D/A: прочитано {stats['readable']} из {stats['frames']} кадров, событий {len(events)}, сбросов {stats['resets']}")
+                if stats.get("aux_glitches",0):log(f"K/D/A: отброшено аномальных скачков D/A: {stats['aux_glitches']}")
                 if not events:fallback="OCR не обнаружил устойчивых увеличений счётчика K/D/A."
                 readable=stats["readable"]/max(1,stats["frames"])
                 if readable<.40:
