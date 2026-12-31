@@ -38,6 +38,22 @@ class CounterTests(unittest.TestCase):
         self.assertEqual(t.resets,0)
         self.assertEqual(t.baseline,(3,0,1))
         self.assertEqual(t.aux_glitches,6)
+    def test_65_minute_counter_stress(self):
+        import random
+        rng=random.Random(2027);expected=list(range(100,3700,115))
+        k=d=a=0;tracker=p.KdaTracker()
+        for t in range(3900):
+            if t in expected:k+=1
+            if t%257==100:d+=1
+            if t%103==90:a+=1
+            raw=(k,d,a)
+            if rng.random()<.14:raw=None
+            elif rng.random()<.02:raw=(k,d,99)
+            tracker.observe(float(t),raw)
+        self.assertEqual(sum(e.count for e in tracker.events),len(expected))
+        self.assertEqual(tracker.resets,0)
+        self.assertGreater(tracker.aux_glitches,0)
+        self.assertTrue(all(min(abs(e.time-q) for q in expected)<=3 for e in tracker.events))
     def test_auxiliary_guard_does_not_mask_counter_reset(self):
         t=self.feed([(5,4,7)]*2+[(0,0,0)]*6+[(1,0,0)]*2)
         self.assertEqual(t.resets,1)
