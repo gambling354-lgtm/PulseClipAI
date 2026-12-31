@@ -116,3 +116,5 @@ jobs:
           gh release create "$TAG" release/* --target "$RELEASE_COMMIT" --draft --title "PulseClip AI $VERSION" --notes "Windows 11 x64. Tested in Windows CI; unsigned beta. Install via Setup EXE; release_feed.json serves the in-app updater."
           gh release edit "$TAG" --draft=false --latest
           gh release view "$TAG" --json url,assets,isDraft
+
+# Voice feature cache regression: rebuild development artifacts.
