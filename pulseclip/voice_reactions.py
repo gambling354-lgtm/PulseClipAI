@@ -4,6 +4,7 @@
 Mixed game audio may contain music/SFX and cannot identify the speaker.
 """
 from __future__ import annotations
+import math
 from bisect import bisect_left, bisect_right
 import numpy as np
 from . import core, reactions
@@ -116,20 +117,36 @@ def clip_bounds(h,duration):
     return a,b
 
 def scan(media,track,stop,progress,cache=None,mixed=False,sensitivity="balanced"):
-    key=["voice-reaction-v2",track,bool(mixed),sensitivity]
+    key=["voice-reaction-v3",track,bool(mixed),sensitivity]
     prior=cache.get(key) if cache else None
     if isinstance(prior,list):progress(1);return prior
-    args=core.ffmpeg("-i",media.path,"-map",f"0:a:{track}","-vn","-sn","-dn","-ac","1","-af",
-                     f"aresample={RATE}:async=1:first_pts=0,apad=whole_dur={media.duration:.6f}",
-                     "-t",media.duration,"-ar",RATE,"-f","s16le","pipe:1")
-    rows=[];n=0
-    for raw in core.pipe_blocks(args,RATE*2*5,stop):
-        x=np.frombuffer(raw[:len(raw)//2*2],dtype="<i2")
-        if len(x)%FRAME:x=np.pad(x,(0,FRAME-len(x)%FRAME))
-        if len(x):rows.append(features(x));n+=len(x)
-        progress(min(1,n/RATE/media.duration))
-    if not rows:raise core.MediaError("Пустая аудиодорожка")
-    result=detect(np.concatenate(rows),media.duration,mixed=mixed,sensitivity=sensitivity)
+    feature_key=["voice-features-v1",track]
+    prior_rows=cache.get(feature_key) if cache else None
+    data=None
+    if isinstance(prior_rows,list):
+        try:
+            val=np.asarray(prior_rows,dtype=np.float32)
+            expected=math.ceil(media.duration*10)
+            if val.ndim==2 and val.shape[1]==4 and abs(len(val)-expected)<=2 and np.isfinite(val).all():
+                data=val
+        except (ValueError,TypeError):pass
+    if data is None:
+        args=core.ffmpeg("-i",media.path,"-map",f"0:a:{track}","-vn","-sn","-dn","-ac","1","-af",
+                         f"aresample={RATE}:async=1:first_pts=0,apad=whole_dur={media.duration:.6f}",
+                         "-t",media.duration,"-ar",RATE,"-f","s16le","pipe:1")
+        rows=[];n=0
+        for raw in core.pipe_blocks(args,RATE*2*5,stop):
+            x=np.frombuffer(raw[:len(raw)//2*2],dtype="<i2")
+            if len(x)%FRAME:x=np.pad(x,(0,FRAME-len(x)%FRAME))
+            if len(x):rows.append(features(x));n+=len(x)
+            progress(min(.95,n/RATE/media.duration*.95))
+        if not rows:raise core.MediaError("Пустая аудиодорожка")
+        # Quantize once so a warm cache and cold scan use exactly the same values.
+        data=np.round(np.concatenate(rows),3).astype(np.float32)
+        core.check_cancel(stop)
+        if cache and len(data)<=72000:cache.put(feature_key,np.round(data.astype(float),3).tolist())
+    core.check_cancel(stop)
+    result=detect(data,media.duration,mixed=mixed,sensitivity=sensitivity)
     if cache:cache.put(key,result)
     progress(1);return result
 
