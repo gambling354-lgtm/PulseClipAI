@@ -30,7 +30,7 @@ class KdaTracker:
     def __init__(self, confirmation=2, step=1.0):
         self.confirmation=confirmation;self.step=step;self.baseline=None
         self.last_good=None;self.candidate=None;self.first=None;self.repeats=0;self.missing=0
-        self.events=[];self.valid=0;self.total=0;self.resets=0;self.unlocalized=[];self.initial_kda=None
+        self.events=[];self.valid=0;self.total=0;self.resets=0;self.unlocalized=[];self.initial_kda=None;self.aux_glitches=0
     def _clear(self):
         self.candidate=None;self.first=None;self.repeats=0;self.missing=0
     def _small_transition(self,value):
@@ -48,6 +48,17 @@ class KdaTracker:
             else:self._clear()
             return
         self.valid+=1
+        if self.baseline is not None and self.last_good is not None:
+            # K/D/A OCR often reads an extra neighboring character as part of
+            # deaths/assists (0 -> 90). Do not poison otherwise credible kill
+            # tracking with physically implausible auxiliary increases.
+            gap=max(self.step,t-self.last_good)
+            if gap<=12 and 0<=value[0]-self.baseline[0]<=5:
+                row=list(value)
+                for i,limit in ((1,max(3,math.ceil(gap/4)+2)),(2,max(8,math.ceil(gap/2)+4))):
+                    if row[i]-self.baseline[i]>limit:
+                        row[i]=self.baseline[i];self.aux_glitches+=1
+                value=tuple(row)
         if value==self.baseline:
             self.last_good=t;self._clear();return
         compatible=(self.candidate is not None and self._small_transition(value)
@@ -221,15 +232,26 @@ def _crop_many(media,rois,at,stop=None):
         offset+=h
     return result
 
-def read_roi_at(media,roi,at,stop=None,*,gpu=False,prepared=None):
+def read_roi_at(media,roi,at,stop=None,*,gpu=False,prepared=None,ocr_cache=None):
     data,w,h=prepared if prepared is not None else _crop_frame(media,roi,at,stop,gpu=gpu)
     if not data or len(data)<w*h:return None
     exe=core.binary("tesseract")
     raw=data[-w*h:]
     enhanced=_local_contrast(raw,w,h) if _is_left_hud(roi) else None
     if enhanced is None:enhanced=raw.translate(bytes(255 if i>=175 else 0 for i in range(256)))
-    v=_ocr_pgm(exe,f"P5\n{w} {h}\n255\n".encode()+enhanced,stop)
-    original=_ocr_pgm(exe,data,stop)
+    header=f"P5\n{w} {h}\n255\n".encode()
+    def read(image):
+        core.check_cancel(stop)
+        if ocr_cache is None:return _ocr_pgm(exe,image,stop)
+        key=hashlib.blake2b(image,digest_size=16).digest()
+        if key in ocr_cache:
+            ocr_cache.move_to_end(key);return ocr_cache[key]
+        val=_ocr_pgm(exe,image,stop)
+        ocr_cache[key]=val
+        if len(ocr_cache)>256:ocr_cache.popitem(last=False)
+        return val
+    v=read(header+enhanced)
+    original=read(header+raw)
     if original is None:return v
     if v is not None and v[0]!=original[0]:return None
     return original
@@ -319,7 +341,7 @@ def _verified_left(media,stop=None,progress=lambda p,s:None,*,at=None):
     # reuse a single decoded frame per timestamp rather than seek/decode again.
     from pathlib import Path
     batch_enabled=Path(media.path).is_file()
-    prepared={}
+    prepared={};ocr_cache=OrderedDict() if batch_enabled else None
     for j,roi in enumerate(presets):
         readings=[]
         for i,t in enumerate(times):
@@ -331,7 +353,7 @@ def _verified_left(media,stop=None,progress=lambda p,s:None,*,at=None):
                     except (core.MediaError,OSError,ValueError):
                         batch_enabled=False;prepared.clear()
                 crop=prepared.get(t,{}).get(tuple(roi))
-            v=read_roi_at(media,roi,t,stop,prepared=crop) if crop is not None else read_roi_at(media,roi,t,stop)
+            v=read_roi_at(media,roi,t,stop,prepared=crop,ocr_cache=ocr_cache) if ocr_cache is not None else read_roi_at(media,roi,t,stop)
             readings.append((t,v))
             progress((j+(i+1)/len(times))/len(presets),f"Автопоиск K/D/A • область {j+1}/{len(presets)} • кадр {i+1}")
             # Early reject new geometry when none of the first three probes
@@ -395,7 +417,7 @@ def scan(media,roi,stop=None,progress=lambda p,s:None,*,step=1.0,ocr=None,gpu=Fa
         log("NVDEC не выдал кадры; повтор на CPU")
         return scan(media,roi,stop,progress,step=step,ocr=ocr,gpu=False,log=log)
     progress(min(1,tracker.total*step/media.duration),"Сканирование K/D/A завершено")
-    return tracker.events,{"frames":tracker.total,"readable":tracker.valid,"resets":tracker.resets,"last_kda":tracker.baseline,"initial_kda":tracker.initial_kda,"unlocalized":tracker.unlocalized,"unlocalized_kills":sum(x["count"] for x in tracker.unlocalized),"decoder":"NVDEC" if gpu else "CPU"}
+    return tracker.events,{"frames":tracker.total,"readable":tracker.valid,"resets":tracker.resets,"last_kda":tracker.baseline,"initial_kda":tracker.initial_kda,"aux_glitches":tracker.aux_glitches,"unlocalized":tracker.unlocalized,"unlocalized_kills":sum(x["count"] for x in tracker.unlocalized),"decoder":"NVDEC" if gpu else "CPU"}
 
 def _ocr_pgm(exe,pgm,stop):
     import tempfile
