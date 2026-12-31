@@ -1,5 +1,5 @@
 """Synthetic GSI and OBS protocol tests; actual local HTTP socket, fake OBS transport."""
-import json, tempfile, time, unittest, threading, urllib.request, urllib.error
+import json, tempfile, time, unittest, threading, urllib.request, urllib.error, http.client
 from pathlib import Path
 from dataclasses import asdict
 from unittest.mock import patch
@@ -55,8 +55,22 @@ class GsiTests(unittest.TestCase):
             x=payload();x['auth']['token']='bad'
             with self.assertRaises(urllib.error.HTTPError) as e:post(json.dumps(x).encode())
             self.assertEqual(e.exception.code,403);self.assertEqual(len(received),1)
-            with self.assertRaises(urllib.error.HTTPError) as e:post(b'x'*(gsi.MAX_BODY+1))
-            self.assertEqual(e.exception.code,413)
+            # The receiver rejects oversized requests before reading the body.
+            # Sending the entire body concurrently with server close can reset TCP
+            # on Windows, hiding the HTTP status. Verify the header-only rejection.
+            conn=http.client.HTTPConnection('127.0.0.1', server.port, timeout=3)
+            try:
+                conn.putrequest('POST','/gsi')
+                conn.putheader('Content-Length',str(gsi.MAX_BODY+1))
+                conn.endheaders()
+                response=conn.getresponse()
+                self.assertEqual(response.status,413)
+                response.read()
+                self.assertEqual(len(received),1)
+            finally:conn.close()
+            # A rejected request must not interrupt subsequent valid updates.
+            self.assertEqual(post(json.dumps(payload()).encode()),200)
+            self.assertEqual(len(received),2)
         finally:server.close();server.thread.join(3)
         self.assertFalse(server.thread.is_alive())
     def test_token_config(self):
