@@ -167,7 +167,7 @@ class Studio(StudioTools):
         ttk.Label(settings,textvariable=self.match_info,style="Muted.TLabel",width=15).pack(side="left")
         kda=ttk.Menubutton(settings,text="K/D/A ▾",width=10);kda.pack(side="left",padx=4)
         menu=tk.Menu(kda,tearoff=False,bg=FIELD,fg=TEXT,activebackground=PURPLE)
-        for label,fn in (("Выделить область",self.calibrate),("Проверить OCR",self.check_kda),("Сбросить область",self.reset_roi),("Тест 30 сек",self.diagnostic_clip)):
+        for label,fn in (("Автопоиск по кадру",self.auto_kda),("Выделить область",self.calibrate),("Проверить OCR",self.check_kda),("Сбросить область",self.reset_roi),("Тест 30 сек",self.diagnostic_clip)):
             menu.add_command(label=label,command=lambda f=fn:f() if not self.job else None)
         kda.configure(menu=menu)
         self.analyze_btn=self.button(settings,"Найти моменты",self.analyze,accent=True);self.analyze_btn.pack(side="right")
@@ -609,6 +609,9 @@ class Studio(StudioTools):
             self.roi=result["roi"];self.roi_info.set("K/D/A: проверьте рамку")
         if result.get("stats"):
             st=result["stats"];rate=st["readable"]/max(1,st["frames"]);self.kda_text.set(f"K/D/A • {rate:.0%} кадров • {st.get('decoder','OCR')}")
+            if result.get("roi") and rate>=.80 and st["readable"]>=3 and st.get("resets",0)==0:
+                self.profile_roi=list(result["roi"]);self.prefs["roi_profiles"][f"{self.media.width}x{self.media.height}"]=self.profile_roi;self.snapshot_prefs()
+                self.roi_info.set("K/D/A: профиль сохранён")
         elif result["source"]:self.kda_text.set(result["source"][:48])
         had_previous=self.analysis_had_previous or bool(self.clips)
         self.analysis_had_previous=False
@@ -904,6 +907,11 @@ class Studio(StudioTools):
     def safe_at(self):
         try:return parse_time(self.at.get())
         except (ValueError,TypeError):return 0.
+    def auto_kda(self):
+        if not self.media:
+            messagebox.showinfo("K/D/A","Сначала откройте запись и переместитесь на кадр матча.");return
+        self.status.set("Автопоиск K/D/A по кадрам матча…")
+        self.start_job(self.payload("kda_check",roi=None,time=self.safe_at(),quick=False),lambda result:self.checked_kda(result,True))
     def check_kda(self,at=None,remember=False):
         if not self.media:
             messagebox.showinfo("K/D/A","Сначала откройте запись.");return
@@ -912,7 +920,7 @@ class Studio(StudioTools):
         self.start_job(self.payload("kda_check",roi=self.roi or self.profile_roi,time=t,quick=True),
                        lambda result:self.checked_kda(result,remember))
     def checked_kda(self,result,remember=False):
-        if result.get("roi"):
+        if result.get("roi") and result.get("ok"):
             self.roi=result["roi"];self.draw_roi(self.roi)
         samples=result.get("samples",[])
         readings=[f"{stamp(row['time'])}: "+("/".join(map(str,row["value"])) if row["value"] is not None else "не прочитано") for row in samples]
@@ -923,6 +931,7 @@ class Studio(StudioTools):
             self.status.set("OCR прочитал "+current+" • сверьте цифры с кадром")
             self.kda_text.set("Проверка: "+current)
             if remember and self.roi:
+                self.profile_roi=list(self.roi)
                 self.prefs["roi_profiles"][f"{self.media.width}x{self.media.height}"]=list(self.roi)
                 self.snapshot_prefs()
         else:
