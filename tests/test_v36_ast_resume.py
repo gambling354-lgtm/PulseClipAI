@@ -44,7 +44,7 @@ for item in spec['windows']:
         def progress(p,s):
             if "окон" in s and p>=.55 and p<1:stop.set()
         with self.assertRaises(core.Cancelled):self.analyze([5,15,25],stop,progress)
-        key=["ast-window-cache-v2",0,n.model_signature(self.runner,self.model),"cpu"]
+        key=[n.WINDOW_CACHE,0,n.model_signature(self.runner,self.model),"cpu"]
         partial=self.cache.get(key)
         self.assertTrue(partial);self.assertLess(len(partial),3)
         prior={r["time"] for r in partial}
@@ -62,7 +62,7 @@ for item in spec['windows']:
     def test_successful_exit_with_incomplete_windows_is_not_complete(self):
         self.runner.write_text(self.runner.read_text().replace("for item in spec['windows']:","for item in spec['windows'][:1]:"))
         with self.assertRaises(core.MediaError):self.analyze([5,15])
-        key=["ast-window-cache-v2",0,n.model_signature(self.runner,self.model),"cpu"]
+        key=[n.WINDOW_CACHE,0,n.model_signature(self.runner,self.model),"cpu"]
         self.assertEqual([r["time"] for r in self.cache.get(key)],[5.])
         out=self.analyze([5,15])
         self.assertEqual([h["time"] for h in out],[5.])

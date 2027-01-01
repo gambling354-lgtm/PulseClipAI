@@ -336,10 +336,11 @@ class Studio(StudioTools):
         ttk.Label(p,text="Анализ и экспорт",style="Title.TLabel").pack(anchor="w",pady=(0,12))
         vars={}
         sensitivity_names={"strict":"Строгая","balanced":"Средняя","sensitive":"Высокая"}
-        for key,label,values in (("before","Запас до убийства (сек)",[10,15,22,30,45,60]),("after","Запас после убийства (сек)",[10,18,25,30,45,60]),("merge_gap","Объединить убийства при паузе (сек)",[10,16,24,30,45]),("step","Шаг OCR (сек)",[.5,1.0,2.0]),("extra_limit","Доп. кандидатов в гибридном режиме",[0,3,5,8,12,20]),("quality","Качество кодирования",["fast","balanced","high"]),("speech_device","Устройство речи (опционально)",["cpu","cuda"]),("speech_model","Модель речи Whisper",["tiny","base","small","medium"]),("game_profile","Профиль игры (generic = без Dota HUD)",["dota","generic"]),("neural_device","Устройство аудиомодели",["auto","cpu","cuda"]),("reaction_sensitivity","Чувствительность реакций",["strict","balanced","sensitive"]),("reaction_limit","Максимум отдельных голосовых клипов",[5,10,20,30,40,60])):
+        coverage_names={"fast":"Быстрый","balanced":"Баланс","deep":"Глубокий"}
+        for key,label,values in (("before","Запас до убийства (сек)",[10,15,22,30,45,60]),("after","Запас после убийства (сек)",[10,18,25,30,45,60]),("merge_gap","Объединить убийства при паузе (сек)",[10,16,24,30,45]),("step","Шаг OCR (сек)",[.5,1.0,2.0]),("extra_limit","Доп. кандидатов в гибридном режиме",[0,3,5,8,12,20]),("quality","Качество кодирования",["fast","balanced","high"]),("speech_device","Устройство речи (опционально)",["cpu","cuda"]),("speech_model","Модель речи Whisper",["tiny","base","small","medium"]),("game_profile","Профиль игры (generic = без Dota HUD)",["dota","generic"]),("neural_device","Устройство аудиомодели",["auto","cpu","cuda"]),("neural_coverage","Глубина поиска AST (если установлен)",["fast","balanced","deep"]),("reaction_sensitivity","Чувствительность реакций",["strict","balanced","sensitive"]),("reaction_limit","Максимум отдельных голосовых клипов",[5,10,20,30,40,60])):
             line=ttk.Frame(p);line.pack(fill="x",pady=4);ttk.Label(line,text=label).pack(side="left")
-            var=tk.StringVar(value=sensitivity_names[self.prefs[key]] if key=="reaction_sensitivity" else str(self.prefs[key]));vars[key]=var
-            ttk.Combobox(line,textvariable=var,values=[sensitivity_names[x] if key=="reaction_sensitivity" else str(x) for x in values],state="readonly",width=14).pack(side="right")
+            var=tk.StringVar(value=sensitivity_names[self.prefs[key]] if key=="reaction_sensitivity" else coverage_names[self.prefs[key]] if key=="neural_coverage" else str(self.prefs[key]));vars[key]=var
+            ttk.Combobox(line,textvariable=var,values=[sensitivity_names[x] if key=="reaction_sensitivity" else coverage_names[x] if key=="neural_coverage" else str(x) for x in values],state="readonly",width=14).pack(side="right")
         gpu=tk.BooleanVar(value=self.prefs["gpu_decode"]);autowatch=tk.BooleanVar(value=self.prefs["auto_watch"]);learn=tk.BooleanVar(value=self.prefs["personalize"]);neural=tk.BooleanVar(value=self.prefs["neural_audio"])
         ttk.Checkbutton(p,text="Пробовать NVDEC при анализе (CPU fallback)",variable=gpu).pack(anchor="w",pady=5)
         ttk.Checkbutton(p,text="Автоанализ готовой записи OBS, если редактор свободен",variable=autowatch).pack(anchor="w",pady=5)
@@ -355,6 +356,7 @@ class Studio(StudioTools):
         def save():
             for k,v in vars.items():
                 if k=="reaction_sensitivity":self.prefs[k]=next((key for key,label in sensitivity_names.items() if label==v.get()),"balanced")
+                elif k=="neural_coverage":self.prefs[k]=next((key for key,label in coverage_names.items() if label==v.get()),"balanced")
                 else:self.prefs[k]=float(v.get()) if k=="step" else v.get() if k in ("quality","speech_device","speech_model","game_profile","neural_device") else int(v.get())
             self.prefs["neural_audio"]=neural.get();self.prefs["gpu_decode"]=gpu.get();self.prefs["auto_watch"]=autowatch.get();self.prefs["personalize"]=learn.get();self.snapshot_prefs();win.destroy()
         ttk.Button(win,text="Сохранить настройки",command=save,style="Accent.TButton").pack(anchor="e",padx=18,pady=10)

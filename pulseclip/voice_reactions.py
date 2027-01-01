@@ -30,6 +30,26 @@ def features(pcm):
 
 SENSITIVITY={"strict":4.5,"balanced":3.0,"sensitive":1.5}
 
+def local_baselines(db,voice,global_level):
+    """30-second local context sampled every 5 seconds, then interpolated.
+    A sparse interval must not invent a speech baseline from background noise.
+    The actual voice-like samples need at least two seconds of support.
+    """
+    n=len(db)
+    if not n:return np.empty(0)
+    centers=list(range(0,n,50))
+    if centers[-1]!=n-1:centers.append(n-1)
+    levels=[]
+    for i in centers:
+        a,b=max(0,i-150),min(n,i+151)
+        sample=db[a:b][voice[a:b]]
+        if len(sample)>=20:
+            levels.append(float(np.percentile(sample,45)))
+        else:
+            levels.append(global_level)
+    return np.interp(np.arange(n),centers,levels)
+
+
 def _context(voice,lo,hi,duration):
     """Expand to adjacent speech-like runs, bounded to avoid whole conversations."""
     a,b=lo,hi
@@ -44,17 +64,25 @@ def _context(voice,lo,hi,duration):
 
 def detect(rows,duration,*,mixed=False,sensitivity="balanced"):
     if not len(rows):return []
-    z=np.asarray(rows); db,hz,f0,mid=z.T
+    z=np.asarray(rows,dtype=float)
+    if z.ndim!=2 or z.shape[1]!=4 or not np.isfinite(z).all() or not math.isfinite(duration) or duration<=0:return []
+    z=z[:math.ceil(duration*10)]
+    if not len(z):return []
+    db,hz,f0,mid=z.T
     voice=(db>-47)&(hz>.36)&(mid>.055)
     # Relative levels remain useful when OBS normalizes the mic.
     baseline=float(np.percentile(db[voice],45)) if voice.any() else -43.
     offset=SENSITIVITY.get(sensitivity,3.)+(2 if mixed else 0)
-    cutoff=max(-41,min(-18,baseline+offset))
+    # Strict keeps the old conservative global threshold. Balanced and
+    # sensitive adapt to quieter speakers or changed OBS gain during a match.
+    local_base=np.minimum(local_baselines(db,voice,baseline),baseline+6) if sensitivity!="strict" else np.full(len(db),baseline)
+    cutoff=np.clip(local_base+offset,-45 if not mixed else -41,-18)
+    if sensitivity=="strict":cutoff=np.clip(cutoff,-41,-18)
     active=voice & (db>=cutoff)
     # A second, mic-only route for noisy / partially unvoiced bursts.
     # Require temporally alternating energy and spectral concentration;
     # stationary noise and isolated impacts are not emotional evidence.
-    rough=(db>=max(-36,min(-17,baseline+6)))&(hz>.10)&(mid>.16)&~voice
+    rough=(db>=np.clip(local_base+6,-36,-17))&(hz>.10)&(mid>.16)&~voice
     if not mixed and sensitivity!="strict":
         active|=rough
     idx=np.flatnonzero(active)
@@ -71,7 +99,7 @@ def detect(rows,duration,*,mixed=False,sensitivity="balanced"):
             pulse=len(peaks)>=3 and .15<=float(np.median(np.diff(peaks)))/10<=.65
             voiced=g[voice[g]]
             variation=float(np.ptp(np.percentile(f0[voiced],[10,90]))) if len(voiced)>1 else 0.
-            contrast=float(np.percentile(db[g],75)-baseline)
+            contrast=float(np.percentile(db[g]-local_base[g],75))
             rough_only=len(voiced)<4
             if rough_only:
                 if mixed or not pulse or np.ptp(local)<8:continue
@@ -80,7 +108,11 @@ def detect(rows,duration,*,mixed=False,sensitivity="balanced"):
                 if not pulse and contrast<2.5 and variation<25:continue
                 # A continuous steady loud tone without earlier quieter
                 # voice is not sufficient evidence for a reaction.
-                if not pulse and variation<10 and np.ptp(local)<2 and np.sum(voice[:lo])<5:continue
+                if not pulse and variation<10 and np.ptp(local)<2:
+                    # Only a brief, distinctly louder utterance following
+                    # nearby quieter voice can qualify as a steady burst.
+                    recent=voice[max(0,lo-200):lo]
+                    if np.sum(recent)<5 or hi-lo>25 or contrast<9:continue
             weight=min(.92,.48+.016*max(0,contrast)+.0015*min(100,variation)+(.13 if pulse else 0))
             if rough_only:weight=min(.70,weight)
             at=int(g[np.argmax(db[g])])
@@ -120,7 +152,7 @@ def clip_bounds(h,duration):
     return a,b
 
 def scan(media,track,stop,progress,cache=None,mixed=False,sensitivity="balanced"):
-    key=["voice-reaction-v3",track,bool(mixed),sensitivity]
+    key=["voice-reaction-v4",track,bool(mixed),sensitivity]
     prior=cache.get(key) if cache else None
     if isinstance(prior,list):progress(1);return prior
     feature_key=["voice-features-v1",track]
