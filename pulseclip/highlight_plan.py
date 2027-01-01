@@ -177,6 +177,32 @@ def _trim_padding(c,span,chosen,duration):
     return c
 
 
+def filter_mic_copies(guesses,trace,duration):
+    """Suppress only conservatively verified duplicated game audio.
+    High correlation and a quiet residual must cover the measured reaction;
+    correlation alone is insufficient and independent speech is retained.
+    In ambiguous cases keep the candidate (recall over speculative removal).
+    """
+    copies=trace.get("duplicate_audio",[]);residual=trace.get("mic_residual_db",[])
+    if not copies or not residual:return list(guesses),0
+    kept=[];removed=0
+    for v in guesses:
+        d=v.score_details;s=_event_span(v,duration)
+        if d.get("voice_role")!="Микрофон" or not s:
+            kept.append(v);continue
+        channels=set(d.get("voice_evidences",[]) or [d.get("voice_evidence","acoustic")])
+        a,b=s
+        lo=max(0,math.floor(a));hi=min(len(copies),len(residual),math.ceil(b))
+        total=b-a;covered=0.
+        for i in range(lo,hi):
+            if copies[i]>=.94 and residual[i]<=-45:
+                covered+=_overlap(a,b,i,i+1)
+        if covered>=.85*total and channels=={"acoustic"}:
+            removed+=1;continue
+        kept.append(v)
+    return kept,removed
+
+
 def voice(exact,guesses,duration,limit=20,cap=MAX_CONTEXT):
     """Join corroborating voice hits, retain independent reactions even if
     their video padding overlaps a kill. The reaction budget is independent.
