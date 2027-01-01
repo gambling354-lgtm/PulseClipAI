@@ -203,6 +203,33 @@ def filter_mic_copies(guesses,trace,duration):
     return kept,removed
 
 
+def diverse_budget(pool,duration,limit):
+    """Keep the strongest ~ two thirds and use the remaining slots to
+    cover less represented 5-minute sections, only among comparable scores.
+    This is selection diversification, not a new event detector.
+    """
+    ranked=sorted(pool,key=lambda c:(-c.score,c.start,c.end))
+    if limit<=0:return []
+    if len(ranked)<=limit or limit<4 or duration<600:return ranked[:limit]
+    top=max(1,math.ceil(limit*.65));selected=ranked[:top];seen={id(c) for c in selected}
+    def section(c):
+        at=c.anchor if c.anchor is not None and math.isfinite(c.anchor) else (c.start+c.end)/2
+        return max(0,int(at//300))
+    counts={}
+    for c in selected:counts[section(c)]=counts.get(section(c),0)+1
+    # Avoid promoting weak candidates merely to fill a distant interval.
+    threshold=max(55,ranked[0].score-18)
+    eligible=[c for c in ranked[top:] if c.score>=threshold]
+    while eligible and len(selected)<limit:
+        c=min(eligible,key=lambda c:(counts.get(section(c),0),-c.score,c.start,c.end))
+        selected.append(c);seen.add(id(c));counts[section(c)]=counts.get(section(c),0)+1
+        eligible=[x for x in eligible if x is not c]
+    for c in ranked:
+        if len(selected)>=limit:break
+        if id(c) not in seen:selected.append(c);seen.add(id(c))
+    return selected
+
+
 def voice(exact,guesses,duration,limit=20,cap=MAX_CONTEXT):
     """Join corroborating voice hits, retain independent reactions even if
     their video padding overlaps a kill. The reaction budget is independent.
@@ -222,16 +249,26 @@ def voice(exact,guesses,duration,limit=20,cap=MAX_CONTEXT):
                          (c.anchor is not None and v.anchor is not None and abs(c.anchor-v.anchor)<=1.2))),None)
         if duplicate:
             da,db=_event_span(duplicate,duration)
+            old=duplicate.start,duplicate.end
             _expand(duplicate,a,b,duration,cap)
+            if not (duplicate.start<=min(a,da) and duplicate.end>=max(b,db)):
+                duplicate.start,duplicate.end=old
+                added.append(deepcopy(v))
+                continue
             duplicate.score_details.update(voice_start=min(a,da),voice_end=max(b,db))
             roles=duplicate.score_details.setdefault("voice_sources",[duplicate.score_details.get("voice_role","Голос")])
             role=v.score_details.get("voice_role","Голос")
             if role not in roles:roles.append(role)
             continue
-        if len(added)>=limit:continue
-        c=_trim_padding(v,span,chosen+added,duration)
-        added.append(c)
-    return sorted(chosen+added,key=lambda c:(c.start,c.end))
+        if limit<=0:continue
+        # First deduplicate actual reactions, then decide which clips spend
+        # the limited review budget. Unselected candidates must not trim others.
+        added.append(deepcopy(v))
+    selected=[]
+    for c in diverse_budget(added,duration,limit):
+        span=_event_span(c,duration)
+        if span:selected.append(_trim_padding(c,span,chosen+selected,duration))
+    return sorted(chosen+selected,key=lambda c:(c.start,c.end))
 
 
 def episode_candidates(rows,duration,cap=MAX_CONTEXT):
@@ -266,9 +303,9 @@ def supplements(exact,guesses,duration,limit=8):
     """Require corroboration, then compare actual events rather than padding.
     Near-duplicate automatic candidates cannot spend the whole review budget.
     """
-    chosen=list(exact);added=[]
+    chosen=list(exact);added=[];spans={}
     for c in sorted(guesses,key=lambda x:(-x.score,x.start,x.end)):
-        if len(added)>=limit:break
+        if limit<=0:break
         d=c.score_details
         g,m,v=(list(c.signals)+[0,0,0])[:3]
         combat=d.get("combat_points",0)>=5 and d.get("combat_focus_coverage",0)>=.65 and d.get("combat_contrast",0)>=.065
@@ -287,9 +324,13 @@ def supplements(exact,guesses,duration,limit=8):
         if b<=a:continue
         if combat and any(a<=t<=b for p in chosen for t in _times(p)):continue
         if any(p.start<=a and p.end>=b for p in chosen):continue
-        if any((s:=_event_span(p,duration)) and
+        if any((s:=spans[id(p)]) and
                (_overlap(a,b,*s)>=.45*min(b-a,s[1]-s[0]) or
                 (p.anchor is not None and c.anchor is not None and abs(p.anchor-c.anchor)<3))
                for p in added):continue
-        added.append(_trim_padding(c,span,chosen+added,duration))
-    return sorted(chosen+added,key=lambda c:(c.start,c.end))
+        copy=deepcopy(c);added.append(copy);spans[id(copy)]=span
+    selected=[]
+    for c in diverse_budget(added,duration,limit):
+        span=spans[id(c)]
+        if span:selected.append(_trim_padding(c,span,chosen+selected,duration))
+    return sorted(chosen+selected,key=lambda c:(c.start,c.end))

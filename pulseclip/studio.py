@@ -652,6 +652,9 @@ class Studio(StudioTools):
         kills=sum(c.score_details.get("player_kills",0) for c in self.clips if not c.score_details.get("preserved_edit"))
         candidates=sum(not c.score_details.get("player_kills") and not c.score_details.get("preserved_edit") for c in self.clips)
         self.status.set(f"Клипов: {len(self.clips)} • убийств по источнику: {kills} • кандидатов: {candidates} • {result['source']}")
+        reviews=result.get("review_stats",{})
+        if reviews.get("restored") or reviews.get("preserved"):
+            self.status.set(self.status.get()+f" • перенесено: {reviews.get('restored',0)} • отдельно: {reviews.get('preserved',0)}")
         note=result.get("note")
         if note:self.notes.set(note+("\nСтарые клипы скрыты, но сохранены в истории." if not result["clips"] and had_previous else ""))
         elif not self.clips:self.notes.set("Новых моментов не найдено.")

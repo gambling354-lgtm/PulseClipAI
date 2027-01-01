@@ -74,7 +74,7 @@ def profile(history):
     counts={};seen=set()
     for path,clips in history:
         for c in clips:
-            if c.rating not in (-1,1) or c.manual or c.score_details.get("preserved_edit"):continue
+            if c.rating not in (-1,1) or c.manual or (c.score_details.get("preserved_edit") and not c.score_details.get("preserved_review")):continue
             k=bucket(c)
             if k=="kill":continue
             at=c.anchor if c.anchor is not None else (c.start+c.end)/2

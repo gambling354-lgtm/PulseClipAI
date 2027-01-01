@@ -44,6 +44,8 @@ jobs:
         run: |
           python -m unittest discover -s tests -p "test_v36_highlight*.py" -v
           if ($LASTEXITCODE -ne 0) { throw 'Highlight planning and media integration tests failed' }
+          python -m unittest discover -s tests -p "test_v36_review_reconcile.py" -v
+          if ($LASTEXITCODE -ne 0) { throw 'Review reconciliation and match diversity tests failed' }
           python -m unittest discover -s tests -p "test_v36_voice_coverage.py" -v
           if ($LASTEXITCODE -ne 0) { throw 'Voice coverage and aligned AST audio extraction tests failed' }
           python -m unittest discover -s tests -p "test_v36_voice.py" -v

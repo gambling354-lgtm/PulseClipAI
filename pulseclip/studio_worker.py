@@ -346,6 +346,7 @@ def execute(job,stop,progress,log):
                     if covered:
                         covered.reasons.append("В этом клипе также возможное восстановление низкого HP"+(" по GSI" if c.score_details.get("gsi_hp") else ""))
                         covered.score_details["has_hp_candidate"]=True
+                        covered.score_details.setdefault("hp_evidence_spans",[]).append([c.score_details["low_at"],c.score_details["recovered_at"]])
                     else:clips.append(c)
                 clips.sort(key=lambda c:(c.start,c.end))
                 source=(exact_source+" + расширенные кандидаты" if events else "Расширенные кандидаты, K/D/A не подтверждён")
@@ -360,22 +361,15 @@ def execute(job,stop,progress,log):
         unchanged();core.check_cancel(stop)
         if not clips and mode in ("ocr","match") and not fallback:fallback="В выбранном диапазоне нет обнаруженных убийств."
         # Preserve previous saved edits if requested; do not silently replace them with a failed scan.
+        review_stats={"restored":0,"preserved":0}
         if clips:
-            old=storage.stored(m.path) or []
-            for prior in old:
-                edited=prior.manual or prior.bounds_edited or prior.captions_edited or prior.title_edited or prior.framing_edited or prior.favorite or prior.rating!=0
-                exact=next((c for c in clips if abs(prior.start-c.start)<.05 and abs(prior.end-c.end)<.05),None)
-                if edited and exact is None:
-                    prior.category="Сохранённая правка";prior.score_details={**prior.score_details,"preserved_edit":True}
-                    clips.append(prior)
-                elif edited and exact is not None:
-                    exact.rating=prior.rating;exact.favorite=prior.favorite
-                    if prior.captions_edited:exact.segments=prior.segments;exact.captions_edited=True
-                    if prior.title_edited:exact.title=prior.title;exact.title_edited=True
-                    if prior.framing_edited:exact.framing=prior.framing;exact.framing_edited=True
+            from . import reconcile
+            clips,review_stats=reconcile.restore(clips,storage.stored(m.path) or [],m.duration)
+            if review_stats["restored"] or review_stats["preserved"]:
+                log(f"История: перенесено оценок/правок {review_stats['restored']}, сохранено отдельно {review_stats['preserved']}")
             storage.remember(m.path,clips,identity[1:3])
             if trace:storage.remember_trace(m.path,{k:v for k,v in trace.items() if k!="speech"})
-        return {"clips":[asdict(c) for c in clips],"source":source,"roi":roi,"stats":stats,"note":fallback,"profile_used":profile_used}
+        return {"clips":[asdict(c) for c in clips],"source":source,"roi":roi,"stats":stats,"note":fallback,"profile_used":profile_used,"review_stats":review_stats}
     if kind in ("export","montage"):
         cfg=studio_prefs.validate(job.get("prefs",{}))
         options=dict(game_gain=cfg["game_gain"]/100,mic_gain=cfg["mic_gain"]/100,audio_profile=cfg["audio_profile"],fade=cfg["fade"],subtitles=job.get("subtitles",False),caption_style=cfg["caption_style"],caption_position=cfg["caption_position"],caption_words=cfg["caption_words"],srt=cfg["srt"],quality=job.get("quality","balanced"),fps=60,resolution="1080")

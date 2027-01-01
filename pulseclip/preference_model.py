@@ -21,7 +21,7 @@ def training_rows(history):
     for path,clips in history:
         for c in clips:
             d=c.score_details or {};k=bucket(c)
-            if c.rating not in (-1,1) or c.manual or d.get("preserved_edit") or k=="kill":continue
+            if c.rating not in (-1,1) or c.manual or (d.get("preserved_edit") and not d.get("preserved_review")) or k=="kill":continue
             at=c.anchor if c.anchor is not None else (c.start+c.end)/2
             key=(path,k,round(at/5))
             if key in seen:continue
