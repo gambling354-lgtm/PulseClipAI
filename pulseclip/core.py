@@ -544,7 +544,7 @@ def analyze(media, game_track=0, mic_track=0, count=8, length=30, use_ocr=False,
         bonus=ocr_bonus+sound_bonus+marker_bonus+speech_bonus+setup_bonus+combat_bonus+acoustic_bonus+killfeed_bonus
         seed=max(0,s-evidence[t][0]);breakdown={**quality_details[t],**context,"signal_points":round((s-seed)*100,2),"ocr_points":round(ocr_bonus*100,2),"sound_points":round(sound_bonus*100,2),"marker_points":round(marker_bonus*100,2),"speech_points":round((speech_bonus+setup_bonus+seed)*100,2),"speech_setup_points":round(setup_bonus*100,2),"combat_points":round(combat_bonus*100,2),"acoustic_points":round(acoustic_bonus*100,2),"killfeed_points":round(killfeed_bonus*100,2),"total_before_cap":round((s+bonus)*100,2)}
         if combat:
-            breakdown.update(combat_start=combat["start"],combat_end=combat["end"],combat_focus_start=combat["focus_start"],combat_focus_end=combat["focus_end"],combat_focus_coverage=round(combat_coverage,4),combat_active_seconds=combat["active_seconds"],nearby_mic_reaction=paired_in_clip)
+            breakdown.update(combat_start=combat["start"],combat_end=combat["end"],combat_focus_start=combat["focus_start"],combat_focus_end=combat["focus_end"],combat_focus_coverage=round(combat_coverage,4),combat_active_seconds=combat["active_seconds"],combat_contrast=combat["contrast"],nearby_mic_reaction=paired_in_clip)
         if local_reaction:
             breakdown["speech_word_timing"]=local_reaction.get("timing")=="words"
             if "setup_start" in local_reaction:breakdown.update(speech_setup_start=local_reaction["setup_start"],speech_setup_end=local_reaction["setup_end"],speech_setup_in_clip=setup_in_clip)
