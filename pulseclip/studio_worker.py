@@ -330,6 +330,8 @@ def execute(job,stop,progress,log):
                 source=exact_source+" + голосовые и игровые кандидаты" if events else "Кандидаты активности (личные убийства не распознаны)"
             else:clips=guesses;source="Активность движения/звука (не личные убийства)" if prefs["game_profile"]=="generic" else "Эвристика движения/звука/HUD (не личные убийства)"
         if mode in ("voice_hybrid","reactions","hybrid","smart"):
+            voices,removed=highlight_plan.filter_mic_copies(voices,trace,m.duration)
+            if removed:log(f"Звук игры в микрофоне: отброшено {removed} дублированных акустических кандидатов (тихий остаточный сигнал)")
             clips=highlight_plan.voice(clips,voices,m.duration,prefs["reaction_limit"],max(120,context_limit))
         if want_supplement:
             raw_episodes=highlight_plan.episode_candidates(trace.get("episodes",[]),m.duration,max(120,context_limit))
