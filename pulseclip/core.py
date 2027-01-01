@@ -308,7 +308,7 @@ def analyze(media, game_track=0, mic_track=0, count=8, length=30, use_ocr=False,
     acoustic_hits=[]
     extra_mic=detect_episodes and mic_track is not None and mic_track!=game_track
     tracks=list(dict.fromkeys(t for t in (game_track,mic_track) if t is not None))
-    bundle=None;copy_evidence=[]
+    bundle=None;copy_evidence=[];mic_residual_db=[]
     guard=bool(guard_crosstalk and fast_audio and game_track is not None and mic_track is not None and game_track!=mic_track)
     if fast_audio and tracks:
         try:
@@ -319,7 +319,7 @@ def analyze(media, game_track=0, mic_track=0, count=8, length=30, use_ocr=False,
         raw,envelope=bundle[:2]
         corrected=bundle[2] if guard and len(bundle)>2 else None
         if corrected:
-            raw=dict(raw);raw[mic_track]=corrected["levels"];envelope=corrected["envelope"];copy_evidence=corrected["copy"]
+            raw=dict(raw);raw[mic_track]=corrected["levels"];envelope=corrected["envelope"];copy_evidence=corrected["copy"];mic_residual_db=corrected["levels"]
             log(f"Дублированный звук игры: скорректировано {sum(x>0 for x in copy_evidence)} сек. (только анализ)")
         elif guard:log("Проверка дублирования недоступна (нужен NumPy); используются исходные признаки")
         game=normalize(raw[game_track],8) if game_track is not None else []
@@ -564,7 +564,7 @@ def analyze(media, game_track=0, mic_track=0, count=8, length=30, use_ocr=False,
         except OSError:raise MediaError("Исходная запись исчезла во время анализа")
         if (before.st_size,before.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):raise MediaError("Исходная запись изменилась во время анализа")
     if audit is not None:audit(selection.audit(clips,decisions))
-    if trace is not None:trace({"game":game,"mic":mic,"motion":motion,**({"motion_raw":motion_raw,"motion_guard":motion_rows} if motion_rows else {}),**({"speech":segments,"speech_reactions":[{"time":h["time"],"timing":h["timing"],"strength":h["strength"],**({k:h[k] for k in ("setup_start","setup_end")} if "setup_start" in h else {})} for h in speech_hits]} if use_speech else {}),**({"events":ocr_observations,"ocr_ignored":ocr_ignored} if use_ocr else {}),**({"episodes":combat_hits,"acoustic":acoustic_hits} if detect_episodes else {}),**({"killfeed":killfeed_hits} if detect_killfeed else {}),**({"chapters":chapters} if use_chapters else {}),**({"duplicate_audio":copy_evidence} if copy_evidence else {})})
+    if trace is not None:trace({"game":game,"mic":mic,"motion":motion,**({"motion_raw":motion_raw,"motion_guard":motion_rows} if motion_rows else {}),**({"speech":segments,"speech_reactions":[{"time":h["time"],"timing":h["timing"],"strength":h["strength"],**({k:h[k] for k in ("setup_start","setup_end")} if "setup_start" in h else {})} for h in speech_hits]} if use_speech else {}),**({"events":ocr_observations,"ocr_ignored":ocr_ignored} if use_ocr else {}),**({"episodes":combat_hits,"acoustic":acoustic_hits} if detect_episodes else {}),**({"killfeed":killfeed_hits} if detect_killfeed else {}),**({"chapters":chapters} if use_chapters else {}),**({"duplicate_audio":copy_evidence,"mic_residual_db":mic_residual_db} if copy_evidence else {})})
     progress(1,"Анализ завершён")
     return result
 def validate_clip(media,start,end):
