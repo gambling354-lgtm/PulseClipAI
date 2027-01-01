@@ -16,7 +16,7 @@ def voice(a,b,role="Микрофон",score=90):
                      score_details={"voice_reaction":True,"voice_start":a,"voice_end":b,"voice_role":role,"voice_evidence":"acoustic"})
 def combat(a,b):
     return core.Clip(max(0,a-12),b+18,75,[],anchor=(a+b)/2,signals=[.8,0,.8],
-                     score_details={"combat_points":10,"combat_focus_coverage":1,"combat_start":a,"combat_end":b})
+                     score_details={"combat_points":10,"combat_focus_coverage":1,"combat_contrast":.3,"combat_start":a,"combat_end":b})
 def times(rows):
     return sorted(t for c in rows for t in c.score_details.get("times",[]))
 
@@ -87,6 +87,9 @@ class PlanTests(unittest.TestCase):
         out=h.supplements(clips(100),pool,600)
         self.assertEqual(len(out),2)
         self.assertTrue(out[1].score_details["raw_episode_candidate"])
+    def test_fight_with_existing_kill_not_duplicated_even_if_longer(self):
+        old=clips(100)
+        self.assertEqual(h.supplements(old,[combat(70,150)],600),old)
     def test_candidate_inside_kill_not_duplicated(self):
         old=clips(100)
         self.assertEqual(h.supplements(old,[combat(95,110)],600),old)
@@ -100,6 +103,9 @@ class PlanTests(unittest.TestCase):
         old=clips(100)
         c=core.Clip(200,220,99,[],anchor=210,signals=[1,0,1],score_details={"persistence":.9,"local_contrast":0})
         self.assertEqual(h.supplements(old,[c],600),old)
+    def test_flat_combat_candidate_rejected(self):
+        c=combat(100,160);c.score_details["combat_contrast"]=.01
+        self.assertEqual(h.supplements([], [c],600),[])
     def test_duplicate_automatic_spans_count_once(self):
         result=h.supplements([], [combat(100,130),combat(104,131),combat(150,160)],600)
         self.assertEqual(len(result),2)
