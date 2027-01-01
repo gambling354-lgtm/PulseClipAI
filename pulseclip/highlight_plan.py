@@ -231,7 +231,7 @@ def episode_candidates(rows,duration,cap=MAX_CONTEXT):
                 category="Кандидат • тимфайт",anchor=t,
                 score_details={"combat_points":round(14*strength*coverage,2),
                     "combat_focus_coverage":coverage,"combat_start":a,"combat_end":b,
-                    "combat_focus_start":fa,"combat_focus_end":fb,"raw_episode_candidate":True}))
+                    "combat_contrast":h["contrast"],"combat_focus_start":fa,"combat_focus_end":fb,"raw_episode_candidate":True}))
         except (ValueError,TypeError,KeyError,OverflowError):continue
     return out
 
@@ -245,7 +245,7 @@ def supplements(exact,guesses,duration,limit=8):
         if len(added)>=limit:break
         d=c.score_details
         g,m,v=(list(c.signals)+[0,0,0])[:3]
-        combat=d.get("combat_points",0)>=5 and d.get("combat_focus_coverage",0)>=.65
+        combat=d.get("combat_points",0)>=5 and d.get("combat_focus_coverage",0)>=.65 and d.get("combat_contrast",0)>=.065
         text=d.get("ocr_points",0)>=18 and (g>=.15 or v>=.2)
         reaction=d.get("speech_points",0)>=12 and (v>=.18 or g>=.18 or m>=.30)
         mixed=g>=.34 and v>=.34 and d.get("persistence",0)>=.18 and d.get("local_contrast",0)>=.065
@@ -259,6 +259,7 @@ def supplements(exact,guesses,duration,limit=8):
             span=_span(d.get("combat_focus_start"),d.get("combat_focus_end"),duration) or (max(a,c.start),min(b,c.end))
             a,b=span
         if b<=a:continue
+        if combat and any(a<=t<=b for p in chosen for t in _times(p)):continue
         if any(p.start<=a and p.end>=b for p in chosen):continue
         if any((s:=_event_span(p,duration)) and
                (_overlap(a,b,*s)>=.45*min(b-a,s[1]-s[0]) or
