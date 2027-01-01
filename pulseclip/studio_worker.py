@@ -268,10 +268,17 @@ def execute(job,stop,progress,log):
                 if not events:fallback="OCR не обнаружил устойчивых увеличений счётчика K/D/A."
                 readable=stats["readable"]/max(1,stats["frames"])
                 if readable<.40:
-                    fallback="K/D/A читается ненадёжно. Выберите кадр матча и запустите автопоиск K/D/A либо выделите три числа.";events=[]
-                    if job.get("roi") is None:
-                        if cache:cache.delete(KDA_ROI_KEY)
-                        roi=None
+                    # Long lobby / desktop portions must not erase a reliably
+                    # localized transition inside a readable gameplay segment.
+                    # Still require a confirmed baseline and sufficient samples.
+                    if events and stats["readable"]>=12 and stats.get("initial_kda") is not None and stats["resets"]<=max(1,stats["readable"]//90):
+                        fallback=f"Низкое покрытие K/D/A ({readable:.0%} записи). Локализованные события сохранены, возможны ошибки и пропуски; проверьте клипы."
+                        stats["partial_coverage"]=True
+                    else:
+                        fallback="K/D/A читается ненадёжно. Выберите кадр матча и запустите автопоиск K/D/A либо выделите три числа.";events=[]
+                        if job.get("roi") is None:
+                            if cache:cache.delete(KDA_ROI_KEY)
+                            roi=None
                 elif readable<.75:fallback=f"Низкая читаемость HUD ({readable:.0%}); возможны пропуски. Проверьте выделенную область."
                 if stats.get("unlocalized_kills",0):
                     msg=f"K/D/A: ещё {stats['unlocalized_kills']} возможных убийств между плохо читаемыми кадрами; точное время неизвестно, клипы не созданы."
@@ -282,13 +289,15 @@ def execute(job,stop,progress,log):
             except (core.MediaError,OSError,ValueError) as e:
                 fallback=str(e);log(fallback)
                 if job.get("roi") is None:roi=None
+        from . import highlight_plan
+        voices=[];guesses=[]
         clips=playerkills.build_clips(events,m.duration,before=before,after=after,merge_gap=merge_gap,max_span=context_limit)
         if mode in ("voice_hybrid","reactions","hybrid","smart"):
             try:
                 voices=voice_reactions.analyze(m,job.get("game"),job.get("mic"),stop,
                     lambda p,s:progress((.40+.16*p if mode=="smart" else .53+.22*p if mode=="hybrid" else .53+.46*p if mode=="voice_hybrid" else .99*p),s),
                     log,cache,prefs,job.get("speech",False),job.get("device","cpu"))
-                clips=voice_reactions.merge(clips,personalize(voices),prefs["reaction_limit"])
+                voices=personalize(voices)
                 source=(exact_source+" + голосовые кандидаты" if events else "Голосовые кандидаты (не подтверждённые убийства)")
                 if not voices:log("Выраженные голосовые реакции не обнаружены.")
             except (core.MediaError,OSError,ValueError) as e:
@@ -301,7 +310,7 @@ def execute(job,stop,progress,log):
                     use_speech=job.get("speech",False),model=prefs["speech_model"],device=job.get("device","cpu"),stop=stop,
                     progress=lambda p,s:progress((.57+.23*p) if mode=="smart" else (.76+.23*p) if mode=="hybrid" else (.55+.44*p) if mode=="auto" else p*.99,s),log=log,profile="dota" if prefs["game_profile"]=="dota" else "balanced",adaptive=True,cache=cache,
                     min_score=30 if want_supplement else 20,trace=trace.update,detect_episodes=True,fast_audio=True,gpu_decode=gpu,
-                    guard_crosstalk=True,guard_motion=True,smart_context=True,detect_killfeed=prefs["game_profile"]=="dota")
+                    guard_crosstalk=True,guard_motion=True,smart_context=True,max_clip=max(120,context_limit),detect_killfeed=prefs["game_profile"]=="dota")
             except (core.MediaError,OSError,ValueError) as e:
                 if not want_supplement:raise
                 log("Дополнительный поиск активности не завершён: "+str(e))
@@ -315,22 +324,22 @@ def execute(job,stop,progress,log):
                 c.category="Кандидат • "+("тимфайт" if c.score_details.get("combat_points",0)>=5 and c.score_details.get("combat_focus_coverage",0)>=.65 else c.category)
             personalize(guesses)
             if want_supplement:
-                for c in guesses:
-                    if c.score_details.get("combat_points",0)<5 or c.score_details.get("combat_focus_coverage",0)<.65:continue
-                    at=c.anchor if c.anchor is not None else (c.start+c.end)/2
-                    for exact in clips:
-                        if exact.score_details.get("player_kills") and exact.start<=at<=exact.end and not exact.score_details.get("has_combat_candidate"):
-                            exact.score_details["has_combat_candidate"]=True
-                            exact.reasons.append("Совпадает с кандидатом командной драки (активность звука и движения)")
-                clips=studio_selection.extras(clips,guesses,prefs["extra_limit"])
+                # The global ranker can discard a combat candidate because its
+                # padded window overlaps a kill. Use raw episode evidence first.
+                clips=highlight_plan.refine_kills(clips,trace.get("episodes",[]),m.duration,max(120,context_limit))
                 source=exact_source+" + голосовые и игровые кандидаты" if events else "Кандидаты активности (личные убийства не распознаны)"
             else:clips=guesses;source="Активность движения/звука (не личные убийства)" if prefs["game_profile"]=="generic" else "Эвристика движения/звука/HUD (не личные убийства)"
+        if mode in ("voice_hybrid","reactions","hybrid","smart"):
+            clips=highlight_plan.voice(clips,voices,m.duration,prefs["reaction_limit"],max(120,context_limit))
+        if want_supplement:
+            raw_episodes=highlight_plan.episode_candidates(trace.get("episodes",[]),m.duration,max(120,context_limit))
+            clips=highlight_plan.supplements(clips,guesses+personalize(raw_episodes),m.duration,prefs["extra_limit"])
         if mode=="smart":
             try:
                 if used_gsi and journal.get("hp_coverage",0)>=.8:
                     hp=gsi.health_clips(journal,m.duration);progress(.99,"Кандидаты низкого HP из GSI");log(f"GSI HP: {len(hp)} кандидатов; без сканирования HUD")
                 else:hp=health_hud.scan(m,stop,lambda p:progress(.81+.18*p,"Экспериментальный анализ полосы HP"),log,cache)
-                for c in sorted(personalize(hp),key=lambda c:-c.score)[:max(3,prefs["extra_limit"])]:
+                for c in sorted(personalize(hp),key=lambda c:-c.score)[:prefs["extra_limit"]]:
                     covered=next((x for x in clips if x.start<=c.score_details["low_at"] and x.end>=c.score_details["recovered_at"]),None)
                     if covered:
                         covered.reasons.append("В этом клипе также возможное восстановление низкого HP"+(" по GSI" if c.score_details.get("gsi_hp") else ""))
@@ -340,6 +349,11 @@ def execute(job,stop,progress,log):
                 source=(exact_source+" + расширенные кандидаты" if events else "Расширенные кандидаты, K/D/A не подтверждён")
             except (core.MediaError,OSError,ValueError) as e:
                 log("HP: "+str(e))
+        if stats.get("partial_coverage"):
+            for c in clips:
+                if c.score_details.get("player_kills"):
+                    c.score_details["partial_kda_coverage"]=True
+                    c.reasons.append("K/D/A читался лишь на части записи: возможны ошибки и пропуски")
         studio_pro.tag_multikills(clips)
         unchanged();core.check_cancel(stop)
         if not clips and mode in ("ocr","match") and not fallback:fallback="В выбранном диапазоне нет обнаруженных убийств."
