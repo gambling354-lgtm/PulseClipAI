@@ -103,7 +103,10 @@ def fuse_hits(hits):
         best=max(group,key=lambda h:(h["evidence"]=="ast",h["strength"]))
         narrower=[h for h in group if h["evidence"]!="ast"] or group
         a=min(h["start"] for h in narrower);b=max(h["end"] for h in narrower)
-        out.append({**best,"start":a,"end":b,"time":max(a,min(b,best["time"])),
+        # AST classifies the whole window. Use an actual narrower acoustic or
+        # phrase anchor rather than clipping the model's window center to an edge.
+        located=max(narrower,key=lambda h:(h["evidence"]=="phrase",h["strength"]))
+        out.append({**best,"start":a,"end":b,"time":max(a,min(b,located["time"])),
                     "context_start":min(h.get("context_start",h.get("setup_start",h["start"])) for h in group),
                     "context_end":max(h.get("context_end",h["end"]) for h in group),
                     "strength":max(h["strength"] for h in group),
