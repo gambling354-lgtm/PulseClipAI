@@ -67,6 +67,16 @@ class PlanTests(unittest.TestCase):
         out=h.voice([], [voice(10,13),voice(10.3,13.2,"Команда",88),voice(17,19)],600)
         self.assertEqual(len(out),2)
         self.assertEqual(set(out[0].score_details.get("voice_sources",[])),{"Микрофон","Команда"})
+    def test_duplicate_game_sound_in_mic_dropped_but_speech_preserved(self):
+        c=voice(10,12);other=voice(10,12,"Команда")
+        trace={"duplicate_audio":[.99]*20,"mic_residual_db":[-60]*20}
+        self.assertEqual(h.filter_mic_copies([c,other],trace,20),([other],1))
+        c.score_details["voice_evidences"]=["acoustic","phrase"]
+        self.assertEqual(h.filter_mic_copies([c],trace,20),([c],0))
+    def test_copy_with_independent_residual_not_removed(self):
+        c=voice(10,12)
+        trace={"duplicate_audio":[.99]*20,"mic_residual_db":[-20]*20}
+        self.assertEqual(h.filter_mic_copies([c],trace,20),([c],0))
     def test_budget_zero_still_preserves_kill(self):
         out=h.voice(clips(100),[voice(200,204)],600,0)
         self.assertEqual(times(out),[100]);self.assertEqual(len(out),1)
