@@ -15,7 +15,7 @@ from .studio_tools import StudioTools
 from .review import UndoStack
 
 BG="#0e0b15"; PANEL="#15111e"; FIELD="#262034"; TEXT="#f8f5ff"; MUTED="#a99dbd"; PURPLE="#8051e8"; EDGE="#3b2e51"; CARD="#21192e"; GREEN="#80ddb1"
-MODES={"Авто: K/D/A → активность":"auto","Только мои убийства (K/D/A)":"ocr","Журнал матча • мои убийства":"match","Активность / реакции":"heuristic","Убийства + драки и реакции":"hybrid","Убийства + голосовые реакции":"voice_hybrid","Только голосовые реакции":"reactions","Расширенный: K/D/A + HP + голос":"smart","Журнал Dota GSI / OBS":"gsi"}
+MODES={"Авто: K/D/A → активность":"auto","Только мои убийства (K/D/A)":"ocr","Журнал матча • мои убийства":"match","Активность / реакции":"heuristic","Убийства + драки + голос (рекомендуемый)":"hybrid","Убийства + голосовые реакции":"voice_hybrid","Только голосовые реакции":"reactions","Расширенный: K/D/A + HP + голос":"smart","Журнал Dota GSI / OBS":"gsi"}
 LAYOUTS={"Весь экран игры":"fit","Кадр по центру":"crop","Двойной кадр":"dual","Обзор + автодвижение":"smart_dual","Автокроп 9:16":"follow"}
 
 def stamp(t):
@@ -647,7 +647,9 @@ class Studio(StudioTools):
             self.tree.selection_set("0");self.select()
         else:
             self.start.set("0");self.end.set("0");self.update_seek_range()
-        self.status.set(f"Найдено: {len(result['clips'])} • {result['source']}")
+        kills=sum(c.score_details.get("player_kills",0) for c in self.clips if not c.score_details.get("preserved_edit"))
+        candidates=sum(not c.score_details.get("player_kills") and not c.score_details.get("preserved_edit") for c in self.clips)
+        self.status.set(f"Клипов: {len(self.clips)} • убийств по источнику: {kills} • кандидатов: {candidates} • {result['source']}")
         note=result.get("note")
         if note:self.notes.set(note+("\nСтарые клипы скрыты, но сохранены в истории." if not result["clips"] and had_previous else ""))
         elif not self.clips:self.notes.set("Новых моментов не найдено.")
@@ -738,7 +740,7 @@ class Studio(StudioTools):
             try:self.apply_field_bounds(index=self.edit_index,quiet=True)
             except ValueError:pass
         self.stop_player();self.edit_index=i;c=self.clips[i];self.start.set(f"{c.start:.2f}");self.end.set(f"{c.end:.2f}")
-        self.notes.set(" • ".join(c.reasons[:4])[:650])
+        self.notes.set(" • ".join(c.reasons[:6])[:850])
         t=c.start;self.at.set(f"{t:.2f}");self.update_seek_range();self.set_slider(t);self.schedule_preview(t)
         self.sync_trim(focus=True)
     def toggle_trim(self):
