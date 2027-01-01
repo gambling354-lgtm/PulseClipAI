@@ -3,7 +3,7 @@ from __future__ import annotations
 import json, tempfile
 from pathlib import Path
 from . import storage, playerkills
-DEFAULTS={"output":str(Path.home()/"Videos"/"PulseClip"),"watch":"","mode":"ocr","layout":"fit",
+DEFAULTS={"output":str(Path.home()/"Videos"/"PulseClip"),"watch":"","mode":"hybrid","layout":"fit",
           "nvenc":True,"gpu_decode":True,"speech":False,"speech_device":"cpu","speech_model":"small","subtitles":False,"before":22,"after":18,
           "merge_gap":24,"step":1.0,"quality":"balanced","extra_limit":8,"auto_watch":False,"roi_profiles":{},"personalize":True,"caption_style":"classic","caption_position":"bottom","caption_words":True,"srt":False,"update_folder":"","update_feed":"","auto_updates":True,"game_gain":75,"mic_gain":100,"audio_profile":"off","fade":False,"neural_audio":False,"neural_device":"auto","reaction_sensitivity":"balanced","reaction_limit":20,"game_profile":"dota"}
 def validate(data):
