@@ -321,7 +321,7 @@ def execute(job,stop,progress,log):
                 anchor=c.anchor if c.anchor is not None else (c.start+c.end)/2
                 if c.end-c.start<before+after:
                     c.start=max(0,min(c.start,anchor-before));c.end=min(m.duration,max(c.end,anchor+after))
-                c.category="Кандидат • "+("тимфайт" if c.score_details.get("combat_points",0)>=5 and c.score_details.get("combat_focus_coverage",0)>=.65 else c.category)
+                c.category="Кандидат • "+("тимфайт" if c.score_details.get("combat_points",0)>=5 and c.score_details.get("combat_focus_coverage",0)>=.65 and c.score_details.get("combat_contrast",0)>=.065 else c.category)
             personalize(guesses)
             if want_supplement:
                 # The global ranker can discard a combat candidate because its
