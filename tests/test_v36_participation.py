@@ -36,6 +36,32 @@ class TrackerTests(unittest.TestCase):
         tr=track([(0,0,0)]*4+[(1,0,1)]*4+[(2,0,2)]*4)
         self.assertEqual([(e.time,e.count) for e in tr.events],[(4,1),(8,1)])
         self.assertEqual(len(tr.participation.events),2)
+    def test_one_missing_between_three_confirmations(self):
+        tr=track([(0,0,0)]*4+[(0,0,1),None,(0,0,1),(0,0,1)])
+        self.assertEqual([(r["time"],r["count"]) for r in tr.participation.events],[(4,1)])
+    def test_two_missing_no_old_event_timestamp(self):
+        tr=track([(0,0,0)]*4+[(0,0,1),None,None,(0,0,1),(0,0,1),(0,0,1)])
+        # Only subsequent stable readings can establish the time; uncertainty
+        # covers the gap, never reuses a discarded candidate's earlier anchor.
+        self.assertEqual([(r["time"],r["uncertainty"]) for r in tr.participation.events],[(7,4)])
+    def test_stress_100_long_recordings(self):
+        from random import Random
+        assists=[200,211,520,532,544,1000,1020,1500,1510,1520,2000,2010,2400,2415,3000,3010,3510,3520,3530]
+        kills=[160,545,900,1440,2014,2800,3400];deaths=[700,1030,1523,2700,3523]
+        matched=false=0
+        for seed in range(100):
+            rng=Random(seed);tr=p.Tracker(1);k=d=a=0
+            for t in range(3900):
+                k+=t in kills;d+=t in deaths;a+=t in assists
+                value=k,d,a
+                if rng.random()<.05:value=None
+                elif rng.random()<.01:value=(k,d,min(99,a+60))
+                tr.observe(t,value)
+            found=[r["time"] for r in tr.events if r["kind"]=="assist"]
+            matched+=sum(any(abs(a-b)<=4 for b in found) for a in assists)
+            false+=sum(not any(abs(a-b)<=4 for a in assists) for b in found)
+        self.assertGreaterEqual(matched,1850)
+        self.assertEqual(false,0)
     def test_malformed_and_duplicate_rows(self):
         self.assertEqual(p.validate([row(10),row(10),row(float("nan")),row(21,kind="kill"),row(23,count=True),row(500),row(29,uncertainty=8)],100),[row(10)])
 
@@ -113,7 +139,7 @@ class CacheMigration(unittest.TestCase):
             old={"events":[asdict(playerkills.Kill(30))],"stats":{"frames":600,"readable":550,"resets":0}}
             cache.put(key,old)
             job={"kind":"analyze","mode":"hybrid","media":asdict(m),"identity":fingerprint(src),"roi":roi,"cache":True,"prefs":{"personalize":False}}
-            new={"frames":600,"readable":550,"resets":0,"participation":[row(100),row(110)]}
+            new={"frames":600,"readable":550,"resets":0,"participation":[row(100),row(110)],"participation_schema":2}
             def scan(*a,**kw):
                 if fail:raise core.MediaError("Synthetic OCR failure")
                 return [playerkills.Kill(30)],new

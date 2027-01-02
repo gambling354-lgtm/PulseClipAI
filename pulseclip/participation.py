@@ -6,31 +6,34 @@ import math
 from . import core
 
 class Tracker:
-    """Three identical observations of a whole KDA tuple, no gap bridging.
+    """Three identical observations of a whole KDA tuple, tolerate one missing frame.
     Large jumps or decreases only establish a new baseline after six samples.
-    Independent of the permissive kill tracker; never modifies kill counts.
+    At most four seconds of localization uncertainty. Independent of the
+    permissive kill tracker; never modifies kill counts.
     """
     def __init__(self,step):
         self.step=step;self.baseline=None;self.last=None;self.candidate=None
-        self.n=0;self.first=None;self.previous=None;self.events=[]
+        self.n=0;self.first=None;self.previous=None;self.events=[];self.missing=0
     def observe(self,t,value):
         if self.previous is not None and t-self.previous>self.step*1.1:
-            self.candidate=None;self.n=0
+            self.candidate=None;self.n=0;self.missing=0
         self.previous=t
         if value is None:
-            self.candidate=None;self.n=0;return
+            if self.candidate is not None and not self.missing:self.missing=1
+            else:self.candidate=None;self.n=0;self.missing=0
+            return
         value=tuple(value)
         if value==self.baseline:
             self.last=t;self.candidate=None;self.n=0;return
         if value==self.candidate:self.n+=1
-        else:self.candidate=value;self.n=1;self.first=t
+        else:self.candidate=value;self.n=1;self.first=t;self.missing=0
         if self.n<3:return
         if self.baseline is not None:
             k,d,a=(x-y for x,y in zip(value,self.baseline))
             plausible=0<=k<=5 and 0<=d<=1 and 0<=a<=3
             if not plausible and self.n<6:return
             gap=self.first-self.last
-            if plausible and 0<gap<=min(4.,2*self.step):
+            if plausible and 0<gap<=4.:
                 for kind,count in (("assist",a),("death",d)):
                     if count:self.events.append({"kind":kind,"time":self.first,"count":count,"uncertainty":max(self.step,gap),"source":"OCR K/D/A"})
         self.baseline=value;self.last=t;self.candidate=None;self.n=0

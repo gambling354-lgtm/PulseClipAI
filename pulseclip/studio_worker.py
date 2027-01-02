@@ -252,7 +252,7 @@ def execute(job,stop,progress,log):
                     roi=playerkills.discover(m,stop,lambda p,s:progress(p*.09,s),at=job.get("check_time"))
                 if roi is None:raise core.MediaError("Строка K/D/A не найдена однозначно. Выделите её на кадре вручную.")
                 saved=cached_kda(roi)
-                if want_supplement and isinstance(saved,dict) and "events" in saved and "stats" in saved and "participation" not in saved["stats"]:
+                if want_supplement and isinstance(saved,dict) and "events" in saved and "stats" in saved and saved["stats"].get("participation_schema")!=2:
                     legacy_kda=saved;saved=None
                     log("Обновление старого OCR-кэша для обнаружения ассистов. Старые убийства сохранены на случай ошибки.")
                 if isinstance(saved,dict) and "events" in saved and "stats" in saved:

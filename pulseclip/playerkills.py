@@ -502,7 +502,7 @@ def scan(media,roi,stop=None,progress=lambda p,s:None,*,step=1.0,ocr=None,gpu=Fa
     journal.save(force=True)
     if journal.reused:log(f"K/D/A: повторный OCR пропущен для {journal.reused} кадров.")
     progress(min(1,tracker.total*step/media.duration),"Сканирование K/D/A завершено")
-    return tracker.events,{"frames":tracker.total,"readable":tracker.valid,"resets":tracker.resets,"last_kda":tracker.baseline,"initial_kda":tracker.initial_kda,"aux_glitches":tracker.aux_glitches,"unlocalized":tracker.unlocalized,"unlocalized_kills":sum(x["count"] for x in tracker.unlocalized),"decoder":"NVDEC" if gpu else "CPU","resumed_frames":journal.reused,"participation":tracker.participation.events}
+    return tracker.events,{"frames":tracker.total,"readable":tracker.valid,"resets":tracker.resets,"last_kda":tracker.baseline,"initial_kda":tracker.initial_kda,"aux_glitches":tracker.aux_glitches,"unlocalized":tracker.unlocalized,"unlocalized_kills":sum(x["count"] for x in tracker.unlocalized),"decoder":"NVDEC" if gpu else "CPU","resumed_frames":journal.reused,"participation":tracker.participation.events,"participation_schema":2}
 
 def _ocr_pgm(exe,pgm,stop):
     import tempfile
