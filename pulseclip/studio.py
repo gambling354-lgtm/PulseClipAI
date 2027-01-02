@@ -15,7 +15,7 @@ from .studio_tools import StudioTools
 from .review import UndoStack
 
 BG="#0e0b15"; PANEL="#15111e"; FIELD="#262034"; TEXT="#f8f5ff"; MUTED="#a99dbd"; PURPLE="#8051e8"; EDGE="#3b2e51"; CARD="#21192e"; GREEN="#80ddb1"
-MODES={"Авто: K/D/A → активность":"auto","Только мои убийства (K/D/A)":"ocr","Журнал матча • мои убийства":"match","Активность / реакции":"heuristic","Убийства + драки и реакции":"hybrid","Убийства + голосовые реакции":"voice_hybrid","Только голосовые реакции":"reactions","Расширенный: K/D/A + HP + голос":"smart"}
+MODES={"Авто: K/D/A + голос → активность":"auto","Только мои убийства (K/D/A)":"ocr","Журнал матча • мои убийства":"match","Активность / реакции":"heuristic","Убийства + драки и реакции":"hybrid","Убийства + голосовые реакции":"voice_hybrid","Только голосовые реакции":"reactions","Расширенный: K/D/A + HP + голос":"smart"}
 LAYOUTS={"Весь экран игры":"fit","Кадр по центру":"crop","Двойной кадр":"dual","Обзор + автодвижение":"smart_dual","Автокроп 9:16":"follow"}
 
 def stamp(t):
@@ -334,7 +334,7 @@ class Studio(StudioTools):
         gpu=tk.BooleanVar(value=self.prefs["gpu_decode"]);autowatch=tk.BooleanVar(value=self.prefs["auto_watch"]);learn=tk.BooleanVar(value=self.prefs["personalize"]);neural=tk.BooleanVar(value=self.prefs["neural_audio"])
         ttk.Checkbutton(p,text="Пробовать NVDEC при анализе (CPU fallback)",variable=gpu).pack(anchor="w",pady=5)
         ttk.Checkbutton(p,text="Автоанализ готовой записи OBS, если редактор свободен",variable=autowatch).pack(anchor="w",pady=5)
-        ttk.Checkbutton(p,text="Добавлять доступные субтитры при экспорте",variable=self.subtitles).pack(anchor="w",pady=5)
+        ttk.Checkbutton(p,text="Автоматически создавать субтитры при экспорте",variable=self.subtitles).pack(anchor="w",pady=5)
         ttk.Checkbutton(p,text="Нейросеть звука (после установки модели AST)",variable=neural).pack(anchor="w",pady=5)
         ttk.Checkbutton(p,text="Учитывать мои оценки при ранжировании кандидатов",variable=learn).pack(anchor="w",pady=5)
         row=ttk.Frame(p);row.pack(fill="x")
@@ -571,7 +571,10 @@ class Studio(StudioTools):
         if result["roi"]:
             self.roi=result["roi"];self.roi_info.set("K/D/A: проверьте рамку")
         if result.get("stats"):
-            st=result["stats"];rate=st["readable"]/max(1,st["frames"]);self.kda_text.set(f"K/D/A • {rate:.0%} кадров • {st.get('decoder','OCR')}")
+            st=result["stats"];rate=st["readable"]/max(1,st["frames"])
+            if st.get("first_read") is not None and st.get("last_read") is not None:
+                rate=min(1.,st["readable"]/max(1,round((st["last_read"]-st["first_read"])/st.get("step",1))+1))
+            self.kda_text.set(f"K/D/A • {rate:.0%} кадров матча • {st.get('decoder','OCR')}")
             if result.get("roi") and rate>=.80 and st["readable"]>=3 and st.get("resets",0)==0:
                 self.profile_roi=list(result["roi"]);self.prefs["roi_profiles"][f"{self.media.width}x{self.media.height}"]=self.profile_roi;self.snapshot_prefs()
                 self.roi_info.set("K/D/A: профиль сохранён")

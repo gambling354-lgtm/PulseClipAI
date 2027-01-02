@@ -118,7 +118,7 @@ class KdaAutolocateTests(unittest.TestCase):
         self.assertEqual(p._sample_times(m,2),[0.])
     def test_unreliable_preflight_rejected(self):
         m=core.Media('synthetic.mkv',100,1920,1080,[])
-        with patch.object(p,'read_roi_at',side_effect=[(9,8,7),(1,2,3),(8,1,0),(2,1,0),(1,0,0)]):
+        with patch.object(p,'read_roi_at',side_effect=[(9,8,7),(1,2,3),(8,1,0),(2,1,0),(1,0,0),None,None]):
             self.assertFalse(p.preflight(m,p.DOTA_LEFT_ROI)['ok'])
 
 if __name__=="__main__":unittest.main()

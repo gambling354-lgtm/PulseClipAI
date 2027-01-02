@@ -1,7 +1,7 @@
 ﻿; Windows x64 single-file bootstrap. The actual installer uses the same
 ; versioned, per-user installation mechanism as binary updates.
 #ifndef AppVersion
-  #define AppVersion "0.35.1"
+  #define AppVersion "0.36.0"
 #endif
 [Setup]
 AppId=PulseClipAI.Bootstrap

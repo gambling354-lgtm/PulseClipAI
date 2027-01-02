@@ -42,6 +42,8 @@ jobs:
       - name: Test release, updater, media and editing
         shell: pwsh
         run: |
+          python -m unittest discover -s tests -p "test_v36.py" -v
+          if ($LASTEXITCODE -ne 0) { throw 'Menu, voice and caption regression tests failed' }
           python -m unittest discover -s tests -p "test_v35.py" -v
           if ($LASTEXITCODE -ne 0) { throw 'Release tests failed' }
           python -m unittest discover -s tests -p "test_v34.py" -v

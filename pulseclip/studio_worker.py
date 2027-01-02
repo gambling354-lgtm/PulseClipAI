@@ -16,6 +16,22 @@ def local_history():
 
 def local_profile():return studio_pro.profile(local_history())
 
+def generate_captions(m,c,track,model,device,stop,progress,log):
+    core.validate_clip(m,c.start,c.end)
+    if not isinstance(track,int) or not 0<=track<len(m.audio):raise ValueError("Выберите аудиодорожку")
+    if c.end-c.start>600:raise ValueError("Распознавание за раз: не более 10 минут")
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        wav=Path(d)/"clip.wav"
+        progress(.03,"Вырезаем звук выбранного клипа")
+        core.run(core.ffmpeg("-y","-ss",c.start,"-i",m.path,"-t",c.end-c.start,"-map",f"0:a:{track}","-vn","-ac","1","-af","aresample=16000:async=1:first_pts=0","-ar",16000,wav),stop)
+        sample=core.Media(str(wav),c.end-c.start,1,1,[{"index":0,"title":"speech","codec":"pcm_s16le"}])
+        rows=core.speech_segments(sample,0,model,device,stop,lambda p:progress(.08+.92*p,"Распознавание речи клипа • Whisper"),log)
+        for row in rows:
+            row["start"]+=c.start;row["end"]+=c.start
+            for w in row.get("words",[]):w["start"]+=c.start;w["end"]+=c.start
+        return clipedit.slice_segments(rows,c.start,c.end)
+
 def execute(job,stop,progress,log):
     from . import studio_batch, mix_preview
 
@@ -76,22 +92,10 @@ def execute(job,stop,progress,log):
         unchanged()
         return {"hz":studio_waveform.HZ,"tracks":result}
     if kind=="caption_generate":
-        c=core.Clip(**job["clip"]);core.validate_clip(m,c.start,c.end)
-        track=job["track"]
-        if not isinstance(track,int) or not 0<=track<len(m.audio):raise ValueError("Выберите аудиодорожку")
-        if c.end-c.start>600:raise ValueError("Распознавание за раз: не более 10 минут")
-        import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            wav=Path(d)/"clip.wav"
-            progress(.03,"Вырезаем звук выбранного клипа")
-            core.run(core.ffmpeg("-y","-ss",c.start,"-i",m.path,"-t",c.end-c.start,"-map",f"0:a:{track}","-vn","-ac","1","-af","aresample=16000:async=1:first_pts=0","-ar",16000,wav),stop)
-            sample=core.Media(str(wav),c.end-c.start,1,1,[{"index":0,"title":"speech","codec":"pcm_s16le"}])
-            rows=core.speech_segments(sample,0,job["model"],job["device"],stop,lambda p:progress(.08+.92*p,"Распознавание речи клипа • Whisper"),log)
-            for row in rows:
-                row["start"]+=c.start;row["end"]+=c.start
-                for w in row.get("words",[]):w["start"]+=c.start;w["end"]+=c.start
-            unchanged()
-            return clipedit.slice_segments(rows,c.start,c.end)
+        c=core.Clip(**job["clip"])
+        rows=generate_captions(m,c,job["track"],job["model"],job["device"],stop,progress,log)
+        unchanged()
+        return rows
     if kind=="cover":
         import tempfile
         c=core.Clip(**job["clip"]);core.validate_clip(m,c.start,c.end)
@@ -208,7 +212,7 @@ def execute(job,stop,progress,log):
                 if roi is None:
                     roi=playerkills.discover(m,stop,lambda p,s:progress(p*.09,s),at=job.get("check_time"))
                 if roi is None:raise core.MediaError("Строка K/D/A не найдена однозначно. Выделите её на кадре вручную.")
-                key=["player-kda-v8",list(roi),step]
+                key=["player-kda-v9",list(roi),step]
                 saved=cache.get(key) if cache else None
                 if isinstance(saved,dict) and "events" in saved and "stats" in saved:
                     events=[playerkills.Kill(**e) for e in saved["events"]];stats=saved["stats"];log("K/D/A: данные из кэша")
@@ -221,18 +225,22 @@ def execute(job,stop,progress,log):
                 log(f"K/D/A: прочитано {stats['readable']} из {stats['frames']} кадров, событий {len(events)}, сбросов {stats['resets']}")
                 if not events:fallback="OCR не обнаружил устойчивых увеличений счётчика K/D/A."
                 readable=stats["readable"]/max(1,stats["frames"])
+                first,last=stats.get("first_read"),stats.get("last_read")
+                if first is not None and last is not None:
+                    # Exclude the initial menu and final non-HUD frames from coverage.
+                    readable=min(1.,stats["readable"]/max(1,round((last-first)/step)+1))
                 if readable<.40:
-                    fallback="K/D/A читается ненадёжно. Выберите кадр матча и запустите автопоиск K/D/A либо выделите три числа.";events=[]
-                    if job.get("roi") is None:roi=None
+                    fallback="K/D/A читается с пропусками. Подтверждённые события сохранены, возможны пропущенные убийства."
+                    if not events and job.get("roi") is None:roi=None
                 elif readable<.75:fallback=f"Низкая читаемость HUD ({readable:.0%}); возможны пропуски. Проверьте выделенную область."
             except (core.MediaError,OSError,ValueError) as e:
                 fallback=str(e);log(fallback)
                 if job.get("roi") is None:roi=None
         clips=playerkills.build_clips(events,m.duration,before=before,after=after,merge_gap=merge_gap,max_span=context_limit)
-        if mode in ("voice_hybrid","reactions","hybrid","smart"):
+        if mode in ("auto","voice_hybrid","reactions","hybrid","smart"):
             try:
                 voices=voice_reactions.analyze(m,job.get("game"),job.get("mic"),stop,
-                    lambda p,s:progress((.40+.16*p if mode=="smart" else .53+.22*p if mode=="hybrid" else .53+.46*p if mode=="voice_hybrid" else .99*p),s),
+                    lambda p,s:progress((.40+.16*p if mode=="smart" else .53+.22*p if mode=="hybrid" else .53+.46*p if mode=="voice_hybrid" else .53+.22*p if mode=="auto" else .99*p),s),
                     log,cache,prefs,job.get("speech",False),job.get("device","cpu"))
                 clips=voice_reactions.merge(clips,personalize(voices),max(8,prefs["extra_limit"]))
                 source=("K/D/A + голосовые кандидаты" if events else "Голосовые кандидаты (не подтверждённые убийства)")
@@ -245,7 +253,7 @@ def execute(job,stop,progress,log):
             try:
                 guesses=core.analyze(m,job.get("game"),job.get("mic"),count=20,length=60,
                     use_speech=job.get("speech",False),model=prefs["speech_model"],device=job.get("device","cpu"),stop=stop,
-                    progress=lambda p,s:progress((.57+.23*p) if mode=="smart" else (.76+.23*p) if mode=="hybrid" else (.55+.44*p) if mode=="auto" else p*.99,s),log=log,profile="dota" if prefs["game_profile"]=="dota" else "balanced",adaptive=True,cache=cache,
+                    progress=lambda p,s:progress((.57+.23*p) if mode=="smart" else (.76+.23*p) if mode=="hybrid" else (.76+.23*p) if mode=="auto" else p*.99,s),log=log,profile="dota" if prefs["game_profile"]=="dota" else "balanced",adaptive=True,cache=cache,
                     min_score=30 if want_supplement else 20,trace=trace.update,detect_episodes=True,fast_audio=True,gpu_decode=gpu,
                     guard_crosstalk=True,guard_motion=True,smart_context=True,detect_killfeed=prefs["game_profile"]=="dota")
             except (core.MediaError,OSError,ValueError) as e:
@@ -315,9 +323,22 @@ def execute(job,stop,progress,log):
         tracks=list(dict.fromkeys(i for i in (g,mic) if i is not None))
         try:source_tracks.save(m,{"game":g,"mic":mic,"audio":tracks[0] if tracks else None},identity)
         except (OSError,ValueError) as e:log("Выбор дорожек не сохранён: "+str(e))
+        caption_phase=.25 if options["subtitles"] and tracks and any(not c.captions_edited and not c.segments for c in clips) else 0.
+        if options["subtitles"] and tracks:
+            speech_track=mic if mic is not None else tracks[0]
+            for i,c in enumerate(clips):
+                core.check_cancel(stop);unchanged()
+                if c.captions_edited or c.segments:continue
+                try:
+                    c.segments=generate_captions(m,c,speech_track,cfg["speech_model"],cfg["speech_device"],stop,
+                        lambda p,s:progress(.25*(i+p)/len(clips),f"Автосубтитры {i+1}/{len(clips)} • {s}"),log)
+                    c.transcript=" ".join(x["text"] for x in c.segments)
+                except (core.MediaError,OSError,ValueError) as e:
+                    # Explicitly report missing captions; do not silently render an incomplete clip.
+                    raise core.MediaError("Автосубтитры не созданы: "+str(e)) from e
         if kind=="montage":
             dest=Path(job["dest"])
-            result=core.export_montage(m,clips,dest,job.get("layout","fit"),tracks[0] if tracks else None,job.get("nvenc",True),stop,progress,log,mix_tracks=tracks if len(tracks)>1 else None,mic_track=mic,force_audio=True,**options)
+            result=core.export_montage(m,clips,dest,job.get("layout","fit"),tracks[0] if tracks else None,job.get("nvenc",True),stop,lambda p,s:progress(caption_phase+(1-caption_phase)*p,s),log,mix_tracks=tracks if len(tracks)>1 else None,mic_track=mic,force_audio=True,**options)
             unchanged();return {"path":result}
         results=[]
         for i,c in enumerate(clips):
@@ -328,7 +349,7 @@ def execute(job,stop,progress,log):
             layout,pos=framing.resolve(c,job.get("layout","fit"))
             enc=core.export(m,c.start,c.end,dest,layout,
                 tracks[0] if tracks else None,job.get("nvenc",True),stop,
-                lambda p,s:progress((i+p)/len(clips),f"{i+1}/{len(clips)} • {s}"),log,
+                lambda p,s:progress(caption_phase+(1-caption_phase)*(i+p)/len(clips),f"{i+1}/{len(clips)} • {s}"),log,
                 mix_tracks=tracks if len(tracks)>1 else None,mic_track=mic,segments=c.segments,title=c.title,position=pos,tracking=framing.tracking_target(c),zoom=framing.clip_zoom(c),**options)
             results.append({"path":str(dest),"encoder":enc});log(f"Сохранено: {dest.name} ({enc})")
             try:catalog.register(dest,m.path,"clip",enc,c,log)

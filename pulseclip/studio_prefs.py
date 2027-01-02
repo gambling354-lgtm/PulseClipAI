@@ -3,9 +3,9 @@ from __future__ import annotations
 import json, tempfile
 from pathlib import Path
 from . import storage, playerkills
-DEFAULTS={"output":str(Path.home()/"Videos"/"PulseClip"),"watch":"","mode":"ocr","layout":"fit",
-          "nvenc":True,"gpu_decode":True,"speech":False,"speech_device":"cpu","speech_model":"small","subtitles":False,"before":22,"after":18,
-          "merge_gap":24,"step":1.0,"quality":"balanced","extra_limit":8,"auto_watch":False,"roi_profiles":{},"personalize":True,"caption_style":"classic","caption_position":"bottom","caption_words":True,"srt":False,"update_folder":"","update_feed":"","auto_updates":True,"game_gain":75,"mic_gain":100,"audio_profile":"off","fade":False,"neural_audio":False,"neural_device":"auto","game_profile":"dota"}
+DEFAULTS={"output":str(Path.home()/"Videos"/"PulseClip"),"watch":"","mode":"voice_hybrid","layout":"smart_dual",
+          "nvenc":True,"gpu_decode":True,"speech":False,"speech_device":"cuda","speech_model":"small","subtitles":True,"before":22,"after":18,
+          "merge_gap":24,"step":1.0,"quality":"balanced","extra_limit":20,"auto_watch":False,"roi_profiles":{},"personalize":True,"caption_style":"pulse","caption_position":"bottom","caption_words":True,"srt":False,"update_folder":"","update_feed":"","auto_updates":True,"game_gain":75,"mic_gain":100,"audio_profile":"off","fade":False,"neural_audio":True,"neural_device":"auto","game_profile":"dota","workflow_revision":2}
 def validate(data):
     result={**DEFAULTS,"roi_profiles":{}}
     if not isinstance(data,dict):return result
@@ -34,7 +34,17 @@ def validate(data):
     return result
 def load():
     p=storage.ROOT/"studio_settings.json"
-    try:return validate(json.loads(p.read_text(encoding="utf-8-sig")))
+    try:
+        data=json.loads(p.read_text(encoding="utf-8-sig"))
+        if isinstance(data,dict) and data.get("workflow_revision")!=2:
+            if data.get("mode") in (None,"ocr","auto"):data["mode"]="voice_hybrid"
+            data["subtitles"]=True
+            if data.get("caption_style") in (None,"classic"):data["caption_style"]="pulse"
+            if data.get("layout") in (None,"fit"):data["layout"]="smart_dual"
+            if data.get("extra_limit") in (None,8):data["extra_limit"]=20
+            data["neural_audio"]=True
+            data["speech_device"]="cuda"
+        return validate(data)
     except (OSError,ValueError):return validate({})
 def save(data):
     p=storage.ROOT/"studio_settings.json";p.parent.mkdir(parents=True,exist_ok=True)

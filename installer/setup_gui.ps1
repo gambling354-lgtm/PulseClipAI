@@ -21,7 +21,7 @@ function Button([string]$Text,[int]$X,[int]$Y,[int]$W){
   $b=New-Object Windows.Forms.Button;$b.Text=$Text;$b.Location=New-Object Drawing.Point($X,$Y);$b.Size=New-Object Drawing.Size($W,42);$b.BackColor=$accent;$b.ForeColor=[Drawing.Color]::White;$b.FlatStyle='Flat';$b.FlatAppearance.BorderSize=0;$form.Controls.Add($b);return $b
 }
 [void](Label 'PulseClip AI' 24 20 600 38 24)
-[void](Label 'STUDIO  •  v0.35.1  •  Windows 11 / x64' 26 65 600 26 10)
+[void](Label 'STUDIO  •  v0.36.0  •  Windows 11 / x64' 26 65 600 26 10)
 $desc=Label "Установщик проверит Python, FFmpeg, Tesseract и VLC, соберёт приложение и добавит ярлык. Потребуется интернет. Компоненты бесплатные; может появиться системный запрос UAC." 26 102 620 76 11
 $speech=New-Object Windows.Forms.CheckBox;$speech.Text='Дополнительно: локальное распознавание речи (больше загрузок)';$speech.Location=New-Object Drawing.Point(26,186);$speech.Size=New-Object Drawing.Size(620,28);$speech.ForeColor=$fg;$form.Controls.Add($speech)
 $prebuilt=Test-Path -LiteralPath (Join-Path $root 'app\PulseClipAI.exe')

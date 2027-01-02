@@ -30,12 +30,14 @@ class KdaTracker:
     def __init__(self, confirmation=2, step=1.0):
         self.confirmation=confirmation;self.step=step;self.baseline=None
         self.last_good=None;self.candidate=None;self.first=None;self.repeats=0
-        self.events=[];self.valid=0;self.total=0;self.resets=0
+        self.events=[];self.valid=0;self.total=0;self.resets=0;self.first_read=None;self.last_read=None
     def observe(self,t,value):
         self.total+=1
         if value is None:
             self.candidate=None;self.repeats=0;return
         self.valid+=1
+        if self.first_read is None:self.first_read=t
+        self.last_read=t
         if value==self.baseline:
             self.last_good=t;self.candidate=None;self.repeats=0;return
         if self.candidate!=value:
@@ -179,7 +181,7 @@ def preflight(media,roi,stop=None,progress=lambda p,s:None,*,at=None,gpu=False,q
         t=max(0.,min(float(at),upper))
         times.extend([t,max(0.,min(t+2,upper))])
     if not quick or not times:
-        times.extend(media.duration*f for f in (.15,.35,.55,.75,.9))
+        times.extend(media.duration*f for f in (.15,.35,.55,.75,.9,.95,.98))
     times=list(dict.fromkeys(round(max(0.,min(t,upper)),2) for t in times))
     readings=[]
     for i,t in enumerate(times):
@@ -227,7 +229,7 @@ def _sample_times(media,at=None):
     vals=[]
     if at is not None and math.isfinite(float(at)) and float(at)>0:
         t=min(upper,max(0.,float(at)));vals.extend([t,max(0,t-3),min(upper,t+3)])
-    vals.extend(media.duration*f for f in (.10,.25,.42,.60,.78,.90))
+    vals.extend(media.duration*f for f in (.10,.25,.42,.60,.78,.90,.95,.98,.85))
     return list(dict.fromkeys(round(min(upper,max(0,t)),2) for t in vals))
 
 def _left_presets():
@@ -253,10 +255,9 @@ def _verified_left(media,stop=None,progress=lambda p,s:None,*,at=None):
             v=read_roi_at(media,roi,t,stop)
             readings.append((t,v))
             progress((j+(i+1)/len(times))/len(presets),f"Автопоиск K/D/A • область {j+1}/{len(presets)} • кадр {i+1}")
-            # Early reject new geometry when none of the first three probes
-            # read; original presets still sample across the recording.
-            if (j>=2 or (at is not None and float(at)>0)) and i>=2 and not any(v is not None for _,v in readings):break
-            if i>=4 and _consistent([v for _,v in sorted(readings)]):return roi
+            # Menu, loading and draft frames are not negative evidence.
+            # Always probe later recording times before rejecting a geometry.
+            if i>=2 and _consistent([v for _,v in sorted(readings)]):return roi
         if _consistent([v for _,v in sorted(readings)]):return roi
     return None
 
@@ -310,7 +311,7 @@ def scan(media,roi,stop=None,progress=lambda p,s:None,*,step=1.0,ocr=None,gpu=Fa
         log("NVDEC не выдал кадры; повтор на CPU")
         return scan(media,roi,stop,progress,step=step,ocr=ocr,gpu=False,log=log)
     progress(min(1,tracker.total*step/media.duration),"Сканирование K/D/A завершено")
-    return tracker.events,{"frames":tracker.total,"readable":tracker.valid,"resets":tracker.resets,"last_kda":tracker.baseline,"decoder":"NVDEC" if gpu else "CPU"}
+    return tracker.events,{"frames":tracker.total,"readable":tracker.valid,"resets":tracker.resets,"last_kda":tracker.baseline,"decoder":"NVDEC" if gpu else "CPU","first_read":tracker.first_read,"last_read":tracker.last_read,"step":step}
 
 def _ocr_pgm(exe,pgm,stop):
     import tempfile
@@ -426,9 +427,10 @@ def discover(media,stop=None,progress=lambda p,s:None,*,at=None):
 def validate_profile(media,roi,stop=None):
     """Use the same preprocessing for profile validation as the actual scan."""
     vals=[]
-    for f in (.15,.45,.75):
+    for f in (.15,.45,.75,.90,.95,.98):
         value=read_roi_at(media,roi,media.duration*f,stop)
         if value is not None:vals.append(value)
+        if _consistent(vals,minimum=2):return True
     return _consistent(vals,minimum=2)
 
 def raw_match_times(data,player):

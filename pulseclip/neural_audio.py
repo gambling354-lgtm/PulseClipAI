@@ -8,7 +8,7 @@ def paths():
     py=base/"env"/("Scripts/python.exe" if os.name=="nt" else "bin/python")
     runner=base/"audio_model_runner.py"
     return py,runner,base/"model"
-def choose(hits,duration,max_windows=40):
+def choose(hits,duration,max_windows=60):
     # Bound expensive inference to promising acoustic windows, deduplicated.
     centers=[]
     for h in sorted(hits,key=lambda h:-h.get("strength",0)):

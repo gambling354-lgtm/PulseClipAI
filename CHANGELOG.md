@@ -1,3 +1,11 @@
+## 0.36.0 — Menu-aware K/D/A, independent voice reactions, automatic captions
+
+- Probe late recording frames for each HUD scale; retain verified kills when menu frames reduce overall OCR coverage.
+- Detect pitch excursions independent of overall loudness and expand laughter/voice candidate selection.
+- Automatically transcribe missing subtitles at export, maintaining source-time word timestamps; respect manual edits.
+- Default hybrid reaction workflow and smart dual framing; add targeted regression tests to Windows CI.
+- Real-match accuracy and GPU performance still require representative footage.
+
 ## K/D/A autolocate hotfix (0.35.1 and development)
 - Scaled top-left HUD presets, use current playhead plus distant samples, majority monotonic OCR chain, automatic profile reuse after reliable scan, no stale automatic ROI on failure. New K/D/A menu action. Verified previous user screenshot locally at 1080p and 1440p and simulated H.264 recordings at HUD scales 80%, 120%, 135%. No real match validation yet.
 

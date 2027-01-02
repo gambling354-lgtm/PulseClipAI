@@ -7,7 +7,7 @@
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $env:PYTHONIOENCODING='utf-8'
-$Version='0.35.1'
+$Version='0.36.0'
 $Root=Join-Path $env:LOCALAPPDATA 'Programs\PulseClipAI'
 $Data=Join-Path $env:LOCALAPPDATA 'PulseClipAI'
 function Log([string]$Text) {

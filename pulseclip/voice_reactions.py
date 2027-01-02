@@ -18,11 +18,11 @@ def features(pcm):
     w=x*np.hanning(FRAME)
     spec=np.abs(np.fft.rfft(w,n=2048,axis=1))**2
     ac=np.fft.irfft(spec,n=2048,axis=1)
-    # 75–400 Hz: pitched voice-like sound; reject DC and broadband impulses.
-    corr=ac[:,20:107]/np.maximum(1e-10,ac[:,0,None])
+    # 75–570 Hz: include high-pitched exclamations; reject DC/broadband impulses.
+    corr=ac[:,14:107]/np.maximum(1e-10,ac[:,0,None])
     ix=np.argmax(corr,axis=1)
     harmonic=corr[np.arange(len(x)),ix]
-    pitch=RATE/(ix+20)
+    pitch=RATE/(ix+14)
     total=spec[:,10:650].sum(axis=1)+1e-10
     mid=spec[:,64:640].sum(axis=1)/total
     return np.column_stack((db,harmonic,pitch,mid))
@@ -33,17 +33,22 @@ def detect(rows,duration,*,mixed=False):
     voice=(db>-47)&(hz>.36)&(mid>.055)
     if not voice.any():return []
     baseline=float(np.percentile(db[voice],45))
+    pitch_base=float(np.percentile(f0[voice],50))
     # Cap the baseline for brief loud-only recordings. Require more evidence
     # from mixed game sound, where spell effects and music can mimic voice.
     cutoff=max(-39,min(-18,baseline+(5 if mixed else 3)))
-    active=voice & (db>=cutoff)
+    # Pitch jumps can indicate surprise even when the microphone compressor
+    # keeps volume nearly constant. Require voiced evidence, and stricter
+    # contrast on the game mix to reduce music/SFX false positives.
+    pitch_jump=voice & (f0>=max(pitch_base*1.35,pitch_base+45))
+    active=voice & ((db>=cutoff) | (pitch_jump & (db>=baseline-(0 if mixed else 4))))
     idx=np.flatnonzero(active)
     groups=np.split(idx,np.where(np.diff(idx)>7)[0]+1)
     hits=[]
     for group in groups:
         if len(group)<(7 if mixed else 4):continue
         a,b=int(group[0]),int(group[-1])+1
-        if b-a<6 or len(group)/(b-a)<.33:continue
+        if b-a<(6 if mixed else 4) or len(group)/(b-a)<.33:continue
         # Long passages are broken into reviewable sections, not one huge clip.
         for lo in range(a,b,100):
             hi=min(b,lo+100); g=group[(group>=lo)&(group<hi)]
@@ -52,17 +57,18 @@ def detect(rows,duration,*,mixed=False):
             pulse=len(peaks)>=3 and 0.15<=float(np.median(np.diff(peaks)))/10<=.65
             variation=float(np.percentile(f0[g],90)-np.percentile(f0[g],10))
             contrast=float(np.percentile(db[g],75)-baseline)
-            if mixed and not pulse and (variation<23 or contrast<5):continue
-            if not pulse and contrast<2.5 and variation<25:continue
-            weight=min(.92,.48+.016*max(0,contrast)+.0015*min(100,variation)+(.13 if pulse else 0))
+            high=bool(np.mean(pitch_jump[g])>=.55)
+            if mixed and not pulse and (variation<23 or contrast<5) and not (high and contrast>=3):continue
+            if not pulse and not high and contrast<2.5 and variation<25:continue
+            weight=min(.92,.48+.016*max(0,contrast)+.0015*min(100,variation)+(.13 if pulse else 0)+(.12 if high else 0))
             at=int(g[np.argmax(db[g])])
             hits.append(dict(start=lo/10,end=min(duration,hi/10),time=min(duration-.001,(at+.5)/10),
-                             strength=round(weight,3),label="Смехоподобный ритм" if pulse else "Экспрессивная реплика",
+                             strength=round(weight,3),label="Смехоподобный ритм" if pulse else "Высокий эмоциональный возглас" if high else "Экспрессивная реплика",
                              evidence="acoustic",contrast=round(contrast,1)))
     return hits
 
 def scan(media,track,stop,progress,cache=None,mixed=False):
-    key=["voice-reaction-v1",track,bool(mixed)]
+    key=["voice-reaction-v2",track,bool(mixed)]
     prior=cache.get(key) if cache else None
     if isinstance(prior,list):progress(1);return prior
     args=core.ffmpeg("-i",media.path,"-map",f"0:a:{track}","-vn","-sn","-dn","-ac","1","-af",
