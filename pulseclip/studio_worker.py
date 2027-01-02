@@ -240,7 +240,7 @@ def execute(job,stop,progress,log):
             events=playerkills.match_kills(job["match"],job["player"],float(offset),m.duration)
             source="Журнал матча"
         elif mode in ("auto","ocr","hybrid","voice_hybrid","smart"):
-            source="OCR K/D/A"
+            source="OCR K/D/A";legacy_kda=None
             try:
                 if roi is None:
                     roi=_cached_roi(cache)
@@ -252,6 +252,9 @@ def execute(job,stop,progress,log):
                     roi=playerkills.discover(m,stop,lambda p,s:progress(p*.09,s),at=job.get("check_time"))
                 if roi is None:raise core.MediaError("Строка K/D/A не найдена однозначно. Выделите её на кадре вручную.")
                 saved=cached_kda(roi)
+                if want_supplement and isinstance(saved,dict) and "events" in saved and "stats" in saved and "participation" not in saved["stats"]:
+                    legacy_kda=saved;saved=None
+                    log("Обновление старого OCR-кэша для обнаружения ассистов. Старые убийства сохранены на случай ошибки.")
                 if isinstance(saved,dict) and "events" in saved and "stats" in saved:
                     events=[playerkills.Kill(**e) for e in saved["events"]];stats=saved["stats"];log("K/D/A: данные из кэша")
                 else:
@@ -288,7 +291,11 @@ def execute(job,stop,progress,log):
                         log(f"Неуточнённый интервал: {interval['start']:.1f}–{interval['end']:.1f} с, +{interval['count']} K")
             except (core.MediaError,OSError,ValueError) as e:
                 fallback=str(e);log(fallback)
-                if job.get("roi") is None:roi=None
+                if legacy_kda is not None:
+                    events=[playerkills.Kill(**e) for e in legacy_kda["events"]];stats=legacy_kda["stats"]
+                    fallback+=" • Прежние убийства восстановлены из кэша; ассисты недоступны."
+                    log(fallback)
+                elif job.get("roi") is None:roi=None
         from . import highlight_plan
         voices=[];guesses=[]
         clips=playerkills.build_clips(events,m.duration,before=before,after=after,merge_gap=merge_gap,max_span=context_limit)
@@ -329,13 +336,26 @@ def execute(job,stop,progress,log):
                 clips=highlight_plan.refine_kills(clips,trace.get("episodes",[]),m.duration,max(120,context_limit))
                 source=exact_source+" + голосовые и игровые кандидаты" if events else "Кандидаты активности (личные убийства не распознаны)"
             else:clips=guesses;source="Активность движения/звука (не личные убийства)" if prefs["game_profile"]=="generic" else "Эвристика движения/звука/HUD (не личные убийства)"
+        participation_count=0
+        if want_supplement:
+            from . import participation
+            rows=journal.get("participation",[]) if used_gsi else stats.get("participation",[]) if stats.get("readable",0)/max(1,stats.get("frames",0))>=.40 and stats.get("readable",0)>=12 and stats.get("resets",0)==0 else []
+            if used_gsi and not journal.get("participation_available",False):
+                fallback=(fallback+" • " if fallback else "")+"Журнал GSI старого формата: ассисты не сохранены. Для этой записи используйте новый OCR."
+            if not used_gsi and "participation" not in stats and stats.get("frames"):
+                log("Старый кэш K/D/A: участие недоступно. Новый OCR необходим для поиска ассистов.")
+                fallback=(fallback+" • " if fallback else "")+"Для поиска ассистов запустите новый OCR K/D/A без кэша."
+            if rows:
+                clips,participation_count=participation.plan(clips,rows,trace.get("episodes",[]),m.duration,prefs["extra_limit"],max(120,context_limit),personalize)
+                log(f"Участие в драке: {len(rows)} изменений D/A, {participation_count} самостоятельных кандидатов")
+                if participation_count and not events:source="Участие по K/D/A + игровые/голосовые кандидаты"
         if mode in ("voice_hybrid","reactions","hybrid","smart"):
             voices,removed=highlight_plan.filter_mic_copies(voices,trace,m.duration)
             if removed:log(f"Звук игры в микрофоне: отброшено {removed} дублированных акустических кандидатов (тихий остаточный сигнал)")
             clips=highlight_plan.voice(clips,voices,m.duration,prefs["reaction_limit"],max(120,context_limit))
         if want_supplement:
             raw_episodes=highlight_plan.episode_candidates(trace.get("episodes",[]),m.duration,max(120,context_limit))
-            clips=highlight_plan.supplements(clips,guesses+personalize(raw_episodes),m.duration,prefs["extra_limit"])
+            clips=highlight_plan.supplements(clips,guesses+personalize(raw_episodes),m.duration,max(0,prefs["extra_limit"]-participation_count))
         if mode=="smart":
             try:
                 if used_gsi and journal.get("hp_coverage",0)>=.8:
@@ -349,7 +369,7 @@ def execute(job,stop,progress,log):
                         covered.score_details.setdefault("hp_evidence_spans",[]).append([c.score_details["low_at"],c.score_details["recovered_at"]])
                     else:clips.append(c)
                 clips.sort(key=lambda c:(c.start,c.end))
-                source=(exact_source+" + расширенные кандидаты" if events else "Расширенные кандидаты, K/D/A не подтверждён")
+                source=(exact_source+" + расширенные кандидаты" if events else "Участие по K/D/A + расширенные кандидаты" if participation_count else "Расширенные кандидаты, убийства не подтверждены")
             except (core.MediaError,OSError,ValueError) as e:
                 log("HP: "+str(e))
         if stats.get("partial_coverage"):

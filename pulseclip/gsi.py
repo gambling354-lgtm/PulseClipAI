@@ -120,7 +120,7 @@ def summarize(samples,anchors,invalid=False):
     """
     from bisect import bisect_right
     anchors=sorted(anchors);ats=[a[0] for a in anchors]
-    result={'version':1,'complete':False,'events':[],'observations':0,'reason':'Неполный журнал GSI'}
+    result={'version':1,'complete':False,'events':[],'participation':[],'observations':0,'reason':'Неполный журнал GSI'}
     if invalid or len(anchors)<2 or any(b[0]<=a[0] or b[1]<a[1] or abs((b[1]-a[1])-(b[0]-a[0]))>1.5 or b[0]-a[0]>3 for a,b in zip(anchors,anchors[1:])):
         result['reason']='Часы записи OBS прервались или запись поставлена на паузу';return result
     def video_time(t):
@@ -142,8 +142,12 @@ def summarize(samples,anchors,invalid=False):
             delta=s.kills-old.kills
             if s.at-old.at>MAX_GAP or s.at<=old.at or min(delta,s.deaths-old.deaths,s.assists-old.assists)<0 or delta>5 or s.clock<old.clock-10:
                 broken=True
-            elif delta and s.state in (PLAY,POST) and old.state in (PRE,PLAY):
-                result['events'].append({'time':round(vt,3),'count':delta,'provenance':'Dota GSI + OBS','uncertainty':round(max(.35,vt-old_v+.25),3)})
+            elif s.state in (PLAY,POST) and old.state in (PRE,PLAY):
+                uncertainty=round(max(.35,vt-old_v+.25),3)
+                if uncertainty<=4:
+                    for kind,n,limit in (('assist',s.assists-old.assists,3),('death',s.deaths-old.deaths,1)):
+                        if 0<n<=limit:result['participation'].append({'kind':kind,'time':round(vt,3),'count':n,'uncertainty':uncertainty,'source':'Dota GSI + OBS'})
+                if delta:result['events'].append({'time':round(vt,3),'count':delta,'provenance':'Dota GSI + OBS','uncertainty':round(max(.35,vt-old_v+.25),3)})
         if s.state==POST:end=True
         previous=(s,vt)
     result['complete']=bool(match and start and end and not broken and result['observations']>=3)
@@ -227,6 +231,8 @@ def load(root,identity,duration):
             a=number(r['low_at'],0,duration);b=number(r['recovered_at'],0,duration);low=r['min_hp']
             if not 0<b-a<=32 or type(low) is not int or not 0<=low<=15:return None
             hp.append({'low_at':a,'recovered_at':b,'min_hp':low})
-        return {'events':events,'complete':d.get('complete') is True,'reason':str(d.get('reason',''))[:300],'hp_coverage':coverage,'hp_events':hp}
+        from .participation import validate
+        participation=validate(d.get('participation',[]),duration)
+        return {'events':events,'participation':participation,'participation_available':'participation' in d,'complete':d.get('complete') is True,'reason':str(d.get('reason',''))[:300],'hp_coverage':coverage,'hp_events':hp}
 
     except (OSError,ValueError,KeyError,TypeError,AttributeError,OverflowError):return None

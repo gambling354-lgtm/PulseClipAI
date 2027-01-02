@@ -123,6 +123,44 @@ def detect(rows,duration,*,mixed=False,sensitivity="balanced"):
                              evidence="acoustic",contrast=round(contrast,1)))
     return hits
 
+def corroboration(group):
+    """Bounded ranking bonus only for temporally aligned types of evidence.
+    An AST window is coarse; it cannot establish the exact time or emotion.
+    """
+    bonus=0.
+    acoustic=[h for h in group if h["evidence"]=="acoustic"]
+    phrase=[h for h in group if h["evidence"]=="phrase"]
+    ast=[h for h in group if h["evidence"]=="ast"]
+    def gap(a,b):return max(0,a["start"]-b["end"],b["start"]-a["end"])
+    if any(gap(a,b)<=.5 and abs(a["time"]-b["time"])<=2 for a in acoustic for b in phrase):bonus+=.07
+    if any(gap(a,b)==0 and abs(a["time"]-b["time"])<=3 for a in acoustic+phrase for b in ast):bonus+=.04
+    return round(bonus,2)
+
+
+def cross_track_context(clips,utterances,duration):
+    """Keep a preceding question/setup from another recorded audio track.
+    This is temporal conversational context, not speaker diarization or humor detection.
+    """
+    indexed={}
+    for role,rows in utterances.items():
+        rows=sorted((r for r in rows if 0<r["end"]-r["start"]<=8 and ("?" in r["text"] or reactions.SETUP.search(r["text"]))),key=lambda r:r["end"])
+        indexed[role]=([r["end"] for r in rows],rows)
+    for c in clips:
+        d=c.score_details;role=d.get("voice_role");event=d.get("voice_start")
+        if event is None:continue
+        options=[]
+        for other,(ends,rows) in indexed.items():
+            if other==role:continue
+            for r in rows[bisect_left(ends,event-4):bisect_right(ends,event+.05)]:
+                options.append((r["end"],r["start"],other))
+        if not options:continue
+        end,start,other=max(options)
+        c.start=max(0,min(c.start,start-.5));c.end=min(duration,c.end)
+        d["dialogue_setup"]=[start,end];d["dialogue_setup_role"]=other
+        c.reasons.append("Возможная реплика-подводка с другой аудиодорожки; говорящий не установлен")
+    return clips
+
+
 def fuse_hits(hits):
     """Fuse corroborating hits by anchor proximity, not their padded video windows."""
     groups=[]
@@ -138,10 +176,11 @@ def fuse_hits(hits):
         # AST classifies the whole window. Use an actual narrower acoustic or
         # phrase anchor rather than clipping the model's window center to an edge.
         located=max(narrower,key=lambda h:(h["evidence"]=="phrase",h["strength"]))
+        bonus=corroboration(group)
         out.append({**best,"start":a,"end":b,"time":max(a,min(b,located["time"])),
                     "context_start":min(h.get("context_start",h.get("setup_start",h["start"])) for h in group),
                     "context_end":max(h.get("context_end",h["end"]) for h in group),
-                    "strength":max(h["strength"] for h in group),
+                    "strength":min(1.,max(h["strength"] for h in group)+bonus),"corroboration":bonus,
                     "evidences":sorted({h["evidence"] for h in group}),
                     "labels":list(dict.fromkeys(h["label"] for h in group))})
     return out
@@ -191,7 +230,7 @@ def analyze(media,game,mic,stop,progress,log,cache,prefs,speech=False,device="cp
     if game is not None and game!=mic:tracks.append((game,True,"Игровая дорожка (возможна команда)"))
     if not tracks:
         log("Поиск реакций: не выбраны аудиодорожки");progress(1,"Нет аудиодорожек");return []
-    candidates=[]
+    candidates=[];utterances={}
     for i,(track,mixed,role) in enumerate(tracks):
         core.check_cancel(stop)
         def stage(p,label):progress((i+p)/len(tracks),f"{role}: {label}")
@@ -220,6 +259,7 @@ def analyze(media,game,mic,stop,progress,log,cache,prefs,speech=False,device="cp
                 rows=[];log(f"{role}: распознавание речи недоступно: {e}")
         hits=fuse_hits(hits)
         rows=[seg for seg in rows if reactions.trusted(seg) and seg["end"]-seg["start"]<=18]
+        utterances[role]=rows
         starts=[seg["start"] for seg in rows]
         for h in hits:
             if h["start"]>=media.duration or h["end"]<=h["start"]:continue
@@ -233,10 +273,11 @@ def analyze(media,game,mic,stop,progress,log,cache,prefs,speech=False,device="cp
             candidates.append(core.Clip(a,b,round(48+48*strength)-(5 if mixed else 0),
                 [role, h["label"], "Признаки голоса и динамики" if h["evidence"]=="acoustic" else "Нейросеть AudioSet AST: акустический класс, не эмоция" if h["evidence"]=="ast" else "Распознанная фраза"],
                 category="Кандидат • "+h["label"],anchor=h["time"],
-                score_details={"voice_reaction":True,"voice_role":role,"voice_start":h["start"],"voice_end":h["end"],"voice_evidence":h["evidence"],"voice_evidences":h["evidences"],"voice_labels":h["labels"]}))
+                score_details={"voice_reaction":True,"voice_role":role,"voice_start":h["start"],"voice_end":h["end"],"voice_evidence":h["evidence"],"voice_evidences":h["evidences"],"voice_labels":h["labels"],"voice_corroboration":h["corroboration"]}))
+            if h["corroboration"]:candidates[-1].reasons.append("Совпадение разных голосовых признаков по времени; приоритет повышен")
         stage(1,"готово")
         log(f"{role}: {len(hits)} голосовых кандидатов")
-    return candidates
+    return cross_track_context(candidates,utterances,media.duration)
 
 def merge(exact,guesses,limit=12):
     """Preserve every verified kill; deduplicate overlapping voice reactions."""

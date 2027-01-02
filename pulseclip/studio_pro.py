@@ -65,7 +65,7 @@ def bucket(c):
     if d.get("player_kills"):return "kill"
     if d.get("hp_recovery"):return "hp"
     if d.get("voice_reaction"):return "voice_mix" if "Игровая" in d.get("voice_role","") else "voice_mic"
-    if d.get("combat_points",0)>=5:return "combat"
+    if d.get("participation_candidate") or d.get("combat_points",0)>=5:return "combat"
     return "activity"
 
 def profile(history):

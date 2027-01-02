@@ -704,6 +704,7 @@ class Studio(StudioTools):
             if c.score_details.get("merged_manually") and c.score_details.get("player_kills"):label=f"{c.score_details['player_kills']} K • вручную"
             if c.score_details.get("kill_group"):label+=" • серия"
             if c.score_details.get("has_combat_candidate"):label+=" + драка"
+            if c.score_details.get("player_assists") and not c.score_details.get("preserved_edit"):label+=f" +{c.score_details['player_assists']} A"
             if c.score_details.get("has_voice_reaction"):label+=" + реакция"
             if c.score_details.get("has_hp_candidate"):label+=" + HP"
             if c.favorite:label="★ "+label

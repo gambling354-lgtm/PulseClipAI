@@ -27,6 +27,8 @@ def _number(x):
 
 def _span(c):
     d=c.score_details
+    if d.get("participation_candidate"):
+        a,b=d["participation_span"];return a,max(a+.001,b)
     keys=("voice_start","voice_end") if d.get("voice_reaction") else ("low_at","recovered_at") if d.get("hp_recovery") else ("combat_focus_start","combat_focus_end") if d.get("combat_points",0)>=5 else None
     if keys:
         a,b=(_number(d.get(k)) for k in keys)
@@ -65,6 +67,13 @@ def quality(old,new):
         gap=max(abs(t-u) for (t,_),(u,_) in zip(x,y))
         # Never spread a rating across a newly merged or split series.
         return 10-gap if gap<=2 else 0.
+    if old.score_details.get("participation_candidate") or new.score_details.get("participation_candidate"):
+        if not (old.score_details.get("participation_candidate") and new.score_details.get("participation_candidate")):return 0.
+        x=old.score_details.get("participation_events",[]);y=new.score_details.get("participation_events",[])
+        if not x or len(x)!=len(y):return 0.
+        if any((a["kind"],a["count"])!=(b["kind"],b["count"]) for a,b in zip(x,y)):return 0.
+        gap=max(abs(a["time"]-b["time"]) for a,b in zip(x,y))
+        return 9-gap if gap<=2 else 0.
     if old_kind.startswith("voice") and new_kind.startswith("voice"):
         # Same reaction may be attributed to the other audio track after
         # deduplication. Use measured speech spans and close anchors, not padding.
@@ -95,6 +104,8 @@ def _contains_current(old,new,duration):
     # Never label a hand-trimmed clip with evidence outside its boundaries.
     details=new.score_details
     spans=list(details.get("combat_evidence_spans",[]))+list(details.get("hp_evidence_spans",[]))
+    if details.get("participation_span"):spans.append(details["participation_span"])
+    if details.get("dialogue_setup"):spans.append(details["dialogue_setup"])
     spans += [(v["start"],v["end"]) for v in details.get("voice_events",[])]
     if any(not (old.start<=a<=b<=old.end) for a,b in spans):return False
     if details.get("has_hp_candidate") and not details.get("hp_evidence_spans") and not (old.start<=new.start and old.end>=new.end):return False

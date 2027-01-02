@@ -30,6 +30,8 @@ class KdaTracker:
     def __init__(self, confirmation=2, step=1.0):
         self.confirmation=confirmation;self.step=step;self.baseline=None
         self.last_good=None;self.candidate=None;self.first=None;self.repeats=0;self.missing=0
+        from .participation import Tracker
+        self.participation=Tracker(step)
         self.events=[];self.valid=0;self.total=0;self.resets=0;self.unlocalized=[];self.initial_kda=None;self.aux_glitches=0
     def _clear(self):
         self.candidate=None;self.first=None;self.repeats=0;self.missing=0
@@ -39,6 +41,7 @@ class KdaTracker:
         return all(x>=0 for x in delta) and delta[0]<=2
     def observe(self,t,value):
         self.total+=1
+        self.participation.observe(t,value)
         if value is None:
             # One unreadable frame is common with spell effects or compression.
             # It may interrupt a small, otherwise consistent transition. Large
@@ -499,7 +502,7 @@ def scan(media,roi,stop=None,progress=lambda p,s:None,*,step=1.0,ocr=None,gpu=Fa
     journal.save(force=True)
     if journal.reused:log(f"K/D/A: повторный OCR пропущен для {journal.reused} кадров.")
     progress(min(1,tracker.total*step/media.duration),"Сканирование K/D/A завершено")
-    return tracker.events,{"frames":tracker.total,"readable":tracker.valid,"resets":tracker.resets,"last_kda":tracker.baseline,"initial_kda":tracker.initial_kda,"aux_glitches":tracker.aux_glitches,"unlocalized":tracker.unlocalized,"unlocalized_kills":sum(x["count"] for x in tracker.unlocalized),"decoder":"NVDEC" if gpu else "CPU","resumed_frames":journal.reused}
+    return tracker.events,{"frames":tracker.total,"readable":tracker.valid,"resets":tracker.resets,"last_kda":tracker.baseline,"initial_kda":tracker.initial_kda,"aux_glitches":tracker.aux_glitches,"unlocalized":tracker.unlocalized,"unlocalized_kills":sum(x["count"] for x in tracker.unlocalized),"decoder":"NVDEC" if gpu else "CPU","resumed_frames":journal.reused,"participation":tracker.participation.events}
 
 def _ocr_pgm(exe,pgm,stop):
     import tempfile

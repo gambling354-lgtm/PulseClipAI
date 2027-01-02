@@ -124,6 +124,8 @@ def refine_kills(exact,episodes,duration,cap=MAX_CONTEXT):
 def _event_span(c,duration):
     d=c.score_details
     if d.get("voice_reaction"):return _span(d.get("voice_start"),d.get("voice_end"),duration)
+    if d.get("participation_candidate"):
+        a,b=d["participation_span"];return _span(a,max(a+.001,b),duration)
     if d.get("hp_recovery"):return _span(d.get("low_at"),d.get("recovered_at"),duration)
     if d.get("combat_points",0)>=5:
         s=_span(d.get("combat_start"),d.get("combat_end"),duration)
@@ -141,7 +143,10 @@ def _attach_voice(c,v,span,duration,cap):
     # Cover the full reaction with short aftermath, plus nearby sentence setup.
     # Do not use the other candidate's entire arbitrary padded window.
     old=c.start,c.end
-    _expand(c,max(a-5,v.start),min(b+5,v.end),duration,cap)
+    setup=v.score_details.get("dialogue_setup")
+    left=max(a-5,v.start)
+    if setup:left=min(left,setup[0]-.5)
+    _expand(c,left,min(b+5,v.end),duration,cap)
     if not (c.start<=a and c.end>=b):
         c.start,c.end=old
         return False
@@ -161,7 +166,9 @@ def _near_kill(c,a,b):
     # part of that kill. Require proximity to an actual kill or observed fight.
     t=(a+b)/2
     distance=min((_distance(t,x,x) for x in _times(c)),default=math.inf)
-    for x,y in c.score_details.get("combat_evidence_spans",[]):
+    spans=c.score_details.get("combat_evidence_spans",[])
+    if c.score_details.get("participation_span"):spans=spans+[c.score_details["participation_span"]]
+    for x,y in spans:
         distance=min(distance,_distance(t,x,y))
     return distance
 
@@ -169,6 +176,8 @@ def _near_kill(c,a,b):
 def _trim_padding(c,span,chosen,duration):
     """Trim overlapping *padding* only, not the independent event itself."""
     c=deepcopy(c);a,b=span
+    setup=c.score_details.get("dialogue_setup")
+    if setup:a=min(a,setup[0])
     for p in chosen:
         if _overlap(a,b,p.start,p.end)>0:continue
         if p.end<=a and p.end>c.start:c.start=max(c.start,min(a-3,p.end))
@@ -239,7 +248,7 @@ def voice(exact,guesses,duration,limit=20,cap=MAX_CONTEXT):
         span=_event_span(v,duration)
         if not span:continue
         a,b=span
-        nearby=sorted((c for c in exact if c.score_details.get("player_kills") and _near_kill(c,a,b)<=9),
+        nearby=sorted((c for c in exact if (c.score_details.get("player_kills") or c.score_details.get("participation_candidate")) and _near_kill(c,a,b)<=9),
                       key=lambda c:(_near_kill(c,a,b),c.start))
         if nearby and _attach_voice(nearby[0],v,span,duration,cap):continue
         # Copies on two audio tracks are candidates for the same reaction
